@@ -373,7 +373,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (9) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (10) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -1346,14 +1346,41 @@ function runPortfolio(list, model, style, universe, at){
   });
   return {points, st, v, vg, costPaid, pending: points.length ? points[points.length - 1].pending : false};
 }
-function raceFor(list, styleKey){
+// The free formula: no AI. For each stock, every day, the next-day outcome (beat / within / trail the S&P 500 by 0.5 points)
+// that happened most often over the price history up to the day before, which is the base rate the models are shown,
+// with that share as its confidence. Traded at the models' own call prices, with the same picks and sizing rules.
+// It shows whether the models add anything beyond the numbers their prompt already gives them.
+const RULE = {key:"rule", label:"Free formula", color:"--blue"};
+function adjCloses(s){
+  const ser = closes[s]?.series || {}, sp = cloudState?.splits?.[s];
+  if (!sp?.length) return ser;
+  const o = {}; for (const d in ser){ let f = 1; for (const x of sp) if (d < x.date) f *= x.ratio; o[d] = ser[d] / f; } return o;
+}
+function ruleCalls(list){
+  const at = new Map();
+  for (const c of list) if (c.src === "claude" && !c.kind && !c.bt && !isPractice(c) && callH(c) === "day" && c.px && c.spx){
+    if (!at.has(c.date)) at.set(c.date, new Map()); if (!at.get(c.date).has(c.s)) at.get(c.date).set(c.s, c);
+  }
+  const b = adjCloses(BENCH), out = [], cache = {};
+  for (const [d, m] of at) for (const [s, c] of m){
+    const a = cache[s] ??= adjCloses(s), ds = Object.keys(a).filter(x => x < d && x in b).sort();
+    if (ds.length < 30) continue;
+    let buy = 0, hold = 0, sell = 0;
+    for (let i = 0; i + 1 < ds.length; i++){ const ex = (a[ds[i + 1]] / a[ds[i]] - b[ds[i + 1]] / b[ds[i]]) * 100; if (ex > 0.5) buy++; else if (ex < -0.5) sell++; else hold++; }
+    const n = buy + hold + sell, top = Math.max(buy, hold, sell);
+    out.push({src:"claude", m:"rule", s, date:d, h:"day", sig: top === buy ? "Buy" : top === sell ? "Sell" : "Hold", conf: Math.round(top / n * 100), px:c.px, spx:c.spx});
+  }
+  return out;
+}
+function raceFor(list, styleKey, withRule){
   const style = STYLES.find(s => s.key === styleKey) || STYLES[0];
   const universe = new Set(list.filter(c => c.src === "claude" && !c.kind && !isPractice(c) && callH(c) === style.h && grade(c, style.h).state !== "nodata").map(c => c.date));
   const at = style.h === "day" ? callPrices(list) : null;
   const runs = Object.fromEntries(MODELS.map(m => [m.key, runPortfolio(list, m.key, style, universe, at)]));
+  if (withRule && style.h === "day") runs.rule = runPortfolio(withRule, "rule", style, universe, at);
   const dates = [...new Set(Object.values(runs).flatMap(r => r.points.map(p => p.date)))].sort();
   const lines = {spy: [RACE_START]};
-  for (const m of MODELS){
+  for (const m of [...MODELS, ...(runs.rule ? [RULE] : [])]){
     const byD = new Map(runs[m.key].points.map(p => [p.date, p.v])); let last = RACE_START;
     lines[m.key] = [RACE_START, ...dates.map(d => (last = byD.has(d) ? byD.get(d) : last))];
   }
@@ -1702,15 +1729,18 @@ function renderRaceInto(ids, list, isBacktest){
   // controls: style switch and trading cost
   $(ids.ctl).innerHTML = `<div class="seg race-seg" role="group" aria-label="Portfolio style">${STYLES.map(s => `<button type="button" data-style="${s.key}" class="${s.key === raceStyle ? "on" : ""}">${s.label}</button>`).join("")}</div>
     <label class="small cost-ctl">Trading cost per round trip <input type="number" min="0" max="2" step="0.01" value="${raceCost}" data-cost aria-label="Trading cost per round trip, percent">%</label>`;
-  const R = raceFor(list, raceStyle);
+  const rc = isBacktest ? null : ruleCalls(list);
+  const R = raceFor(list, raceStyle, rc);
   if (!isBacktest){ raceNow = {style: R.style.label, v: Object.fromEntries(MODELS.map(m => [m.key, R.runs[m.key].v]))}; renderAllSum(); }
   const shown = MODELS.filter(m => !isBacktest || list.some(c => modelOf(c) === m.key));   // the backtest only replayed some models
   for (const m of MODELS) if (!shown.includes(m)) delete R.lines[m.key];
-  const tiles = [...shown.map(m => ({key:m.key, label:mName(m), color:m.color})), {key:"spy", label:"S&P 500", color:"--muted"}];
+  const cols = [...shown, ...(rc ? [RULE] : [])];
+  const tiles = [...cols.filter(m => R.runs[m.key]).map(m => ({key:m.key, label:mName(m), color:m.color})), {key:"spy", label:"S&P 500", color:"--muted"}];
   $(ids.sum).innerHTML = tiles.map(t => {
     const run = R.runs[t.key], v = t.key === "spy" ? R.lines.spy[R.lines.spy.length - 1] : run.v, chg = (v / RACE_START - 1) * 100;
     let sub;
     if (t.key === "spy") sub = "Holding the index over the same periods";
+    else if (t.key === "rule" && !run.points.length) sub = "No calls for this style yet";
     else if (!run.points.length) sub = isBacktest && R.style.h === "week" ? "The backtest only made next-day calls" : "No calls for this style yet";
     else { const st = run.st; sub = `before costs ${usd(run.vg)} · costs ${usd(run.costPaid)}` + (st.days ? ` · ${st.up} of ${st.days} ${R.style.h === "week" ? "weeks" : "days"} up · ${st.trades} trades` : "") + (st.cash ? ` · ${st.cash} in cash` : ""); }
     return `<div class="race-tile"><span class="label"><i class="key" style="background:var(${t.color})"></i>${t.label}</span><span class="num ${cls(chg)}">${usd(v)}</span><span class="small"><span class="${cls(chg)}">${sgn(chg,"%")}</span> · ${sub}</span></div>`;
@@ -1719,9 +1749,9 @@ function renderRaceInto(ids, list, isBacktest){
   $(ids.when).textContent = isBacktest ? (R.dates.length ? `${R.dates.length} replayed ${unit}s, ${shortDate(R.dates[0])} to ${shortDate(R.dates[R.dates.length - 1])}` : "")
     : R.dates.length ? `${R.dates.length} ${unit}${R.dates.length > 1 ? "s" : ""} since ${shortDate(R.dates[0])}${R.pending ? " · latest still open" : ""}` : (noCallsReason() || "Starts with the first calls");
   // all styles at a glance, after costs
-  const rows = STYLES.map(s => { const r = raceFor(list, s.key); return `<tr${s.key === raceStyle ? ' class="sel"' : ""}><td>${s.label}</td>${shown.map(m => { const x = r.runs[m.key]; if (!x.points.length) return `<td class="num small">—</td>`; const c = (x.v / RACE_START - 1) * 100; return `<td class="num"><span class="${cls(c)}">${sgn(c,"%")}</span></td>`; }).join("")}<td class="num">${r.dates.length ? sgn((r.lines.spy[r.lines.spy.length - 1] / RACE_START - 1) * 100, "%") : "—"}</td></tr>`; }).join("");
-  $(ids.table).innerHTML = `<table class="race-tbl"><thead><tr><th>After costs</th>${shown.map(m => `<th>${mName(m)}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>`;
-  $(ids.about).textContent = `${R.style.about} Costs: ${raceCost}% per round trip, charged only on positions that change. Each model starts with $100,000 of paper money.`;
+  const rows = STYLES.map(s => { const r = raceFor(list, s.key, rc); return `<tr${s.key === raceStyle ? ' class="sel"' : ""}><td>${s.label}</td>${cols.map(m => { const x = r.runs[m.key]; if (!x || !x.points.length) return `<td class="num small">—</td>`; const c = (x.v / RACE_START - 1) * 100; return `<td class="num"><span class="${cls(c)}">${sgn(c,"%")}</span></td>`; }).join("")}<td class="num">${r.dates.length ? sgn((r.lines.spy[r.lines.spy.length - 1] / RACE_START - 1) * 100, "%") : "—"}</td></tr>`; }).join("");
+  $(ids.table).innerHTML = `<table class="race-tbl"><thead><tr><th>After costs</th>${cols.map(m => `<th>${mName(m)}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>`;
+  $(ids.about).textContent = `${R.style.about} Costs: ${raceCost}% per round trip, charged only on positions that change. Each model starts with $100,000 of paper money.${rc ? " Free formula: no AI; each day it calls, for every stock, whichever outcome happened most often in its price history (the base rate the models are shown), with that share as its confidence, traded at the same prices and with the same rules. If the models can't beat it, they add nothing beyond the numbers they're given." : ""}`;
   const mk = MODELS.map(m => {
     const xs = list.filter(c => c.src==="claude" && c.kind==="market" && !isPractice(c) && modelOf(c)===m.key).map(c => ({c, g: grade(c, "day")}));
     const gr = xs.filter(x => x.g.state === "graded"), last = xs[xs.length - 1];
@@ -1753,7 +1783,7 @@ function drawRace(lines, n, chartId = "raceChart"){
   g.strokeStyle = col("--line"); g.lineWidth = 1;
   for (let i = 0; i <= 3; i++){ const v = lo + (hi - lo) * i / 3, yy = Math.round(y(v)) + .5; g.beginPath(); g.moveTo(0, yy); g.lineTo(W - padR, yy); g.stroke(); g.fillText("$" + Math.round(v).toLocaleString("en-US"), W - padR + 6, yy + 4); }
   g.setLineDash([4,4]); g.strokeStyle = col("--muted"); g.beginPath(); g.moveTo(0, y(RACE_START)); g.lineTo(W - padR, y(RACE_START)); g.stroke(); g.setLineDash([]);
-  for (const [k, c] of [["spy","--muted"], ...MODELS.map(m => [m.key, m.color])]){
+  for (const [k, c] of [["spy","--muted"], ...[...MODELS, RULE].map(m => [m.key, m.color])]){
     const pts = lines[k]; if (!pts) continue;
     g.strokeStyle = col(c); g.lineWidth = k === "spy" ? 1.25 : 2; g.beginPath();
     pts.forEach((v, i) => i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))); g.stroke();
