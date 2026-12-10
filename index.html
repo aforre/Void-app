@@ -373,7 +373,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (7) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (8) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -1410,13 +1410,13 @@ function retiredAccts(){
     const [model, style] = (R.strategy || "").split(":"), base = MODELS.find(x => x.key === model) || {label: model, color: m.color};
     const h = Object.entries(R.history || {}).sort((a, b) => a[0] < b[0] ? -1 : 1), end = h.length ? h[h.length - 1][1] : R.startEquity;
     const now = cloudState[m.slot].strategy ? acctModel(m, cloudState[m.slot]).label : "";
-    return {label: base.label, color: base.color || m.color, style, start: R.startEquity, startDate: R.startDate, end, endDate: h.length ? h[h.length - 1][0] : R.until, until: R.until, now};
+    return {label: base.label, retired: !!base.retired, color: base.color || m.color, style, start: R.startEquity, startDate: R.startDate, end, endDate: h.length ? h[h.length - 1][0] : R.until, until: R.until, now};
   })).filter(R => R.start > 0 && R.end > 0);
 }
 function retiredCard(R, panel){
   const since = (R.end / R.start - 1) * 100;
   const body = `<span class="${cls(since)}">${sgn(since, "%")}</span> from ${usd(R.start)} on ${shortDate(R.startDate)} to ${usd(R.end)} at the close on ${shortDate(R.endDate)}. Its account now trades ${esc(R.now || "a new strategy")}, counted from ${shortDate(R.until)}.`;
-  return `<${panel ? "section class=\"panel race\"" : "div class=\"alp-acct\""}><div class="alp-head"><i class="key" style="background:var(${R.color})"></i><b>${esc(R.label)}</b> · ${esc(STYLE_NAMES[R.style] || R.style || "")} · <b>retired ${shortDate(R.until)}</b></div>
+  return `<${panel ? "section class=\"panel race\"" : "div class=\"alp-acct\""}><div class="alp-head"><i class="key" style="background:var(${R.color})"></i><b>${esc(R.label)}</b> · ${esc(STYLE_NAMES[R.style] || R.style || "")} · <b>${R.retired ? "retired" : "ended"} ${shortDate(R.until)}</b></div>
     <div class="small" style="margin-top:6px">Final record: ${body}</div></${panel ? "section" : "div"}>`;
 }
 const STYLE_NAMES = {all:"all calls", conf:"confident only", wconf:"confident calls, money split by confidence (conviction)", long:"long only"};
