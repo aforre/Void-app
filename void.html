@@ -11,19 +11,26 @@
 <link rel="manifest" href="manifest.webmanifest" id="manifestLink">
 <meta name="theme-color" content="#14171a" id="themeColor">
 <script>
-// If anything in Void fails while loading, show the error on screen instead of a blank page (so it can be reported)
+// If Void fails to start, show why on screen instead of a blank page (so it can be reported).
+// Only errors from Void's own page count: browsers such as Brave inject their own scripts (a crypto wallet)
+// whose errors have nothing to do with Void. And the box only appears when Void really didn't start.
 (function(){
-  function show(msg){
+  var errs = [], page = location.href.split("#")[0].split("?")[0];
+  function ours(e){ var f = (e.filename || "").split("#")[0].split("?")[0]; return !!f && f === page && e.message !== "Script error."; }
+  window.addEventListener("error", function(e){ if (ours(e)) errs.push((e.message || "Error") + " (line " + e.lineno + ":" + e.colno + ")"); });
+  function check(){
     try{
-      var box = document.getElementById("voidErr");
-      if (!box){ box = document.createElement("div"); box.id = "voidErr";
-        box.setAttribute("style", "position:fixed;left:12px;right:12px;bottom:12px;z-index:9999;background:#fff;color:#b00020;border:2px solid #b00020;border-radius:10px;padding:12px;font:13px/1.4 system-ui,sans-serif;white-space:pre-wrap;word-break:break-word;max-height:45vh;overflow:auto");
-        (document.body || document.documentElement).appendChild(box); box.textContent = "Void hit an error. Please send a screenshot of this box.\n"; }
-      box.textContent += "\n" + msg;
+      var app = document.getElementById("app"), setup = document.getElementById("setup");
+      if (!errs.length || (app && !app.hidden) || (setup && !setup.hidden)) return;
+      var box = document.createElement("div"); box.id = "voidErr";
+      box.setAttribute("style", "position:fixed;left:12px;right:12px;bottom:12px;z-index:9999;background:#fff;color:#b00020;border:2px solid #b00020;border-radius:10px;padding:12px 36px 12px 12px;font:13px/1.4 system-ui,sans-serif;white-space:pre-wrap;word-break:break-word;max-height:45vh;overflow:auto");
+      box.textContent = "Void couldn't start. Please send a screenshot of this box.\n\n" + errs.slice(0, 5).join("\n") + "\n" + navigator.userAgent;
+      var x = document.createElement("button"); x.textContent = "✕"; x.setAttribute("aria-label", "Close");
+      x.setAttribute("style", "position:absolute;top:6px;right:8px;border:0;background:none;color:#b00020;font-size:18px;cursor:pointer");
+      x.onclick = function(){ box.remove(); }; box.appendChild(x); document.body.appendChild(box);
     }catch(e){}
   }
-  window.addEventListener("error", function(e){ show((e.message || "Error") + (e.lineno ? " (line " + e.lineno + ":" + e.colno + ")" : "") + " · " + navigator.userAgent); });
-  window.addEventListener("unhandledrejection", function(e){ show("Promise: " + (e.reason && (e.reason.stack || e.reason.message) || e.reason)); });
+  window.addEventListener("load", function(){ setTimeout(check, 4000); });
 })();
 </script>
 <script>try{var t=JSON.parse(localStorage.getItem("ticker:theme")||'"system"');if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
