@@ -35,7 +35,7 @@
 </script>
 <script>try{var t=JSON.parse(localStorage.getItem("ticker:theme")||'"system"');if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
 <link rel="icon" type="image/png" sizes="256x256" href="icons/planet-256.png" id="favicon">
-<link rel="apple-touch-icon" sizes="256x256" href="icons/planet-256.png" id="touchicon">
+<link rel="apple-touch-icon" sizes="180x180" href="icons/planet-touch-180.png" id="touchicon">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
@@ -279,6 +279,10 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
 .setup input{width:100%;border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:10px 12px;font-family:var(--mono);margin-bottom:12px}
 .setup a{color:var(--fg)}
 .small{font-size:12px;color:var(--muted)}
+.phone-paste{margin-bottom:22px;padding-bottom:18px;border-bottom:1px solid var(--line)}
+.home-tip{padding:14px 16px;margin:0 0 14px}
+.home-tip ol{margin:8px 0 12px;padding-left:20px;color:var(--muted)}
+.home-tip .move-actions{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 </style>
 </head>
 <body>
@@ -289,6 +293,13 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
 </div>
 <div class="wrap">
   <section id="setup" class="panel setup" hidden>
+    <div id="phonePaste" class="phone-paste" hidden>
+      <h1>Finish setting up Void</h1>
+      <p>The Home Screen app keeps its own storage, separate from Safari. In Safari, open Void and tap <b>Copy setup link</b>, then come back here, paste it and tap <b>Use this link</b>.</p>
+      <input id="phonePasteIn" placeholder="Paste the setup link here" autocomplete="off" spellcheck="false" autocapitalize="off" inputmode="url">
+      <button class="submit" type="button" id="phonePasteBtn">Use this link</button>
+      <div id="phonePasteMsg" class="msg down"></div>
+    </div>
     <h1>Connect live market data</h1>
     <p>Void streams real US stock trades from Finnhub. Get a free API key at <a href="https://finnhub.io/register" target="_blank" rel="noopener">finnhub.io/register</a> and paste it below. It is saved only in this browser.</p>
     <form id="keyForm">
@@ -309,6 +320,11 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
   </section>
 
   <div id="app" hidden>
+    <div id="homeTip" class="panel home-tip" hidden>
+      <b>Use Void from your Home Screen</b>
+      <ol><li>Tap <b>Copy setup link</b> below.</li><li>Tap Share, then <b>Add to Home Screen</b>.</li><li>Open Void from the Home Screen, paste the link and tap <b>Use this link</b>.</li></ol>
+      <div class="move-actions"><button class="btn primary" type="button" id="homeTipCopy">Copy setup link</button><button class="linkbtn" type="button" id="homeTipHide">Hide</button><span class="small" id="homeTipMsg"></span></div>
+    </div>
     <div class="hero"><img id="heroIcon" src="icons/planet-512.png" alt="Void" width="180" height="180"></div>
     <header>
       <div class="brand">Void</div>
@@ -620,17 +636,30 @@ const sgn = (n, s="") => (n>0?"+":n<0?"−":"")+fmt(Math.abs(n))+s;
 const cls = n => n>0?"up":n<0?"down":"";
 
 // A phone opened from the setup code: take the keys from the link (they're after #, so they never reach a server)
+const SETUP_KEYS = ["key", "avkey", "cloudRepo", "cloudToken", "alpacaKeys", "icon", "theme"];
+function readSetupCode(code){
+  try{
+    const b64 = code.replace(/-/g, "+").replace(/_/g, "/"), bin = atob(b64 + "=".repeat((4 - b64.length % 4) % 4));
+    const d = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
+    return d && d.v === 1 ? d : null;
+  }catch{ return null; }
+}
+function applySetup(d){
+  for (const k of SETUP_KEYS) if (d[k] != null && d[k] !== "") store.set(k, d[k]);
+  store.set("phoneSetupAt", new Date().toISOString()); store.set("homeTipHidden", false);
+}
+function setupLink(base){
+  const data = {v: 1};
+  for (const k of SETUP_KEYS){ const v = store.get(k, null); if (v != null && v !== "" && !(typeof v === "object" && !Object.keys(v).length)) data[k] = v; }
+  const bytes = new TextEncoder().encode(JSON.stringify(data));
+  return base + "#setup=" + btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
 (function phoneSetup(){
   const m = /^#setup=([A-Za-z0-9_-]+)$/.exec(location.hash); if (!m) return;
   history.replaceState(null, "", location.pathname + location.search);   // don't leave the keys in the address bar
-  try{
-    const b64 = m[1].replace(/-/g, "+").replace(/_/g, "/"), bin = atob(b64 + "=".repeat((4 - b64.length % 4) % 4));
-    const d = JSON.parse(new TextDecoder().decode(Uint8Array.from(bin, c => c.charCodeAt(0))));
-    if (d.v !== 1) return;
-    if (store.get("key", "") && !confirm("Replace the keys on this phone with the ones from your PC?")) return;
-    for (const k of ["key", "avkey", "cloudRepo", "cloudToken", "alpacaKeys", "icon", "theme"]) if (d[k] != null && d[k] !== "") store.set(k, d[k]);
-    store.set("phoneSetupAt", new Date().toISOString());
-  }catch{}
+  const d = readSetupCode(m[1]); if (!d) return;
+  if (store.get("key", "") && !confirm("Replace the keys on this phone with the ones from your PC?")) return;
+  applySetup(d);
 })();
 let key = store.get("key", "");
 let watch = store.get("watch", DEFAULT_WL);
@@ -1869,7 +1898,7 @@ function applyIcon(id){
   if (!APP_ICONS.some(i => i.id === id)) id = "planet";
   currentIcon = id;
   $("favicon").href = `icons/${id}-256.png`;
-  $("touchicon").href = `icons/${id}-256.png`;
+  $("touchicon").href = `icons/${id}-touch-180.png`;   // solid background: iOS fills see-through corners with white
   setImg($("heroIcon"), heroPath(id), APP_ICONS.find(i => i.id === id)?.installed ? `icons/${id}-512.png` : "icons/planet-512.png");   // the big symbol at the top follows the chosen icon
   $("manifestLink").href = `manifest.webmanifest?icon=${id}`;   // the service worker builds a manifest with this icon
   document.querySelectorAll(".icon-opt").forEach(b => { const on = b.dataset.icon === id; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
@@ -1900,15 +1929,34 @@ $("phoneQrBtn").addEventListener("click", () => {
   let base = $("phoneUrl").value.trim(); if (!/^https:\/\//.test(base)){ $("phoneMsg").textContent = "Enter the phone app's address first (it starts with https://)."; return; }
   if (!base.endsWith("/") && !/\.html$/.test(base)) base += "/";
   store.set("phoneUrl", base);
-  const data = {v: 1};
-  for (const k of ["key", "avkey", "cloudRepo", "cloudToken", "alpacaKeys", "icon", "theme"]){ const v = store.get(k, null); if (v != null && v !== "" && !(typeof v === "object" && !Object.keys(v).length)) data[k] = v; }
-  const bytes = new TextEncoder().encode(JSON.stringify(data));
-  const b64 = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-  const qr = qrcode(0, "L"); qr.addData(base + "#setup=" + b64, "Byte"); qr.make();
+  const qr = qrcode(0, "L"); qr.addData(setupLink(base), "Byte"); qr.make();
   box.innerHTML = qr.createSvgTag({cellSize: 4, margin: 2, scalable: true});
   const svg = box.querySelector("svg"); svg.style.width = "min(320px, 100%)"; svg.style.height = "auto"; svg.style.display = "block";
   box.hidden = false; $("phoneQrBtn").textContent = "Hide setup code";
   clearTimeout(phoneQrTimer); phoneQrTimer = setTimeout(() => { box.hidden = true; box.innerHTML = ""; $("phoneQrBtn").textContent = "Show setup code"; }, 120000);
+});
+// ---------- iPhone: a Home Screen app has its own storage, separate from Safari ----------
+// So Safari offers the setup link to copy, and the Home Screen app takes it pasted once.
+const ON_WEB = location.protocol === "https:";
+const IS_STANDALONE = navigator.standalone === true || matchMedia("(display-mode: standalone)").matches;
+const IS_IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+if (ON_WEB && IS_STANDALONE) $("phonePaste").hidden = false;
+if (ON_WEB && !IS_STANDALONE && IS_IOS && store.get("key", "") && !store.get("homeTipHidden", false)) $("homeTip").hidden = false;
+$("homeTipHide").addEventListener("click", () => { $("homeTip").hidden = true; store.set("homeTipHidden", true); });
+$("homeTipCopy").addEventListener("click", async () => {
+  const link = setupLink(location.origin + location.pathname);
+  try{ await navigator.clipboard.writeText(link); }
+  catch{ const t = document.createElement("textarea"); t.value = link; t.setAttribute("readonly", ""); t.style.position = "fixed"; t.style.opacity = "0";
+    document.body.appendChild(t); t.select(); t.setSelectionRange(0, link.length); document.execCommand("copy"); t.remove(); }
+  $("homeTipMsg").textContent = "Copied. Now tap Share, then Add to Home Screen.";
+});
+$("phonePasteBtn").addEventListener("click", async () => {
+  const m = /#setup=([A-Za-z0-9_-]+)/.exec($("phonePasteIn").value.trim()), d = m && readSetupCode(m[1]);
+  if (!d){ $("phonePasteMsg").textContent = "That isn't a Void setup link. In Safari, open Void and tap Copy setup link, then paste it here."; return; }
+  applySetup(d); $("phonePasteIn").value = "";
+  // the link holds the keys: don't leave it on the clipboard
+  try{ await Promise.race([navigator.clipboard.writeText(""), new Promise(r => setTimeout(r, 500))]); }catch{}
+  location.reload();
 });
 
 // ---------- move data between copies of Void ----------
