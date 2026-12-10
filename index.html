@@ -1867,7 +1867,7 @@ $("iconGrid").addEventListener("click", e => {
 applyIcon(store.get("icon", "planet"));
 
 // ---------- set up a phone: a QR code with a link that carries the keys ----------
-const phoneUrlDefault = () => { const owner = (store.get("cloudRepo", "") || "").split("/")[0]; return owner ? `https://${owner.toLowerCase()}.github.io/void-app/` : ""; };
+const phoneUrlDefault = () => { const owner = (store.get("cloudRepo", "") || "").split("/")[0]; return owner ? `https://${owner.toLowerCase()}.github.io/Void-app/` : "";   // GitHub Pages addresses are case-sensitive after the host };
 $("phoneUrl").value = store.get("phoneUrl", "") || phoneUrlDefault();
 let phoneQrTimer = null;
 $("phoneQrBtn").addEventListener("click", () => {
