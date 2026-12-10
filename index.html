@@ -373,7 +373,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (6) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (7) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -1404,6 +1404,21 @@ function alpSlot(m){
     account: {equity: eq, lastEquity: +a.last_equity || eq, cash: +a.cash, status: a.status, at: new Date(L.at).toISOString()},
     positions: L.pos.map(p => ({symbol: p.symbol, qty: +p.qty, value: +p.market_value, pl: +p.unrealized_pl, entry: +p.avg_entry_price, price: +p.current_price, plpc: +p.unrealized_plpc, dayPl: +p.unrealized_intraday_pl, change: +p.change_today}))};
 }
+// Strategies an account traded before switching (kept by the tracker), each shown as its own finished record
+function retiredAccts(){
+  return MODELS.flatMap(m => (cloudState?.[m.slot]?.strategies || []).map(R => {
+    const [model, style] = (R.strategy || "").split(":"), base = MODELS.find(x => x.key === model) || {label: model, color: m.color};
+    const h = Object.entries(R.history || {}).sort((a, b) => a[0] < b[0] ? -1 : 1), end = h.length ? h[h.length - 1][1] : R.startEquity;
+    const now = cloudState[m.slot].strategy ? acctModel(m, cloudState[m.slot]).label : "";
+    return {label: base.label, color: base.color || m.color, style, start: R.startEquity, startDate: R.startDate, end, endDate: h.length ? h[h.length - 1][0] : R.until, until: R.until, now};
+  })).filter(R => R.start > 0 && R.end > 0);
+}
+function retiredCard(R, panel){
+  const since = (R.end / R.start - 1) * 100;
+  const body = `<span class="${cls(since)}">${sgn(since, "%")}</span> from ${usd(R.start)} on ${shortDate(R.startDate)} to ${usd(R.end)} at the close on ${shortDate(R.endDate)}. Its account now trades ${esc(R.now || "a new strategy")}, counted from ${shortDate(R.until)}.`;
+  return `<${panel ? "section class=\"panel race\"" : "div class=\"alp-acct\""}><div class="alp-head"><i class="key" style="background:var(${R.color})"></i><b>${esc(R.label)}</b> · ${esc(STYLE_NAMES[R.style] || R.style || "")} · <b>retired ${shortDate(R.until)}</b></div>
+    <div class="small" style="margin-top:6px">Final record: ${body}</div></${panel ? "section" : "div"}>`;
+}
 const STYLE_NAMES = {all:"all calls", conf:"confident only", wconf:"confident calls, money split by confidence (conviction)", long:"long only"};
 const fmtTime = ms => new Date(ms).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"});
 function renderAlpView(){
@@ -1432,7 +1447,7 @@ function renderAlpView(){
   }).join("") + (spyToday != null ? tile("S&P 500", "--muted", sgn(spyToday, "%"), "today, for comparison", cls(spyToday)) : "");
   drawAlpChart();
   // one card per account
-  $("alpCards").innerHTML = accts.map(alpCard).join("");
+  $("alpCards").innerHTML = accts.map(alpCard).join("") + retiredAccts().map(R => retiredCard(R, true)).join("");
 }
 function alpCard(A){
   const m = A.model, L = alpLive[m.key], eq = A.account.equity, start = A.startEquity || eq, last = A.account.lastEquity || eq;
@@ -1489,7 +1504,7 @@ function drawAlpChart(){
     const h = alpLive[m.key]?.hist; if (!h?.timestamp?.length || alpLive[m.key].histFor !== alpRange) return null;
     const pts = h.timestamp.map((t, i) => [t * 1000, h.equity[i]]).filter(p => p[1] != null && p[1] > 0);
     if (pts.length < 2) return null;
-    const b = pts[0][1]; return {m, pts: pts.map(([t, v]) => [t, (v / b - 1) * 100])};
+    const b = pts[0][1]; return {m: cloudState?.[m.slot] ? acctModel(m, cloudState[m.slot]) : m, pts: pts.map(([t, v]) => [t, (v / b - 1) * 100])};
   }).filter(Boolean);
   const range = ALP_RANGES.find(r => r.key === alpRange);
   $("alpLegend").innerHTML = series.map(s => `<span><i style="background:var(${s.m.color})"></i>${s.m.label}</span>`).join("") + (series.length ? `<span>Percent change over ${range.label.toLowerCase() === "today" ? "today" : "the last " + range.label.toLowerCase()}, from Alpaca's account history</span>` : "");
@@ -1553,7 +1568,7 @@ function renderAlpaca(){
       ${pos.length ? `<div class="tbl-wrap"><table class="race-tbl"><thead><tr><th>Position</th><th>Side</th><th>Shares</th><th>Value</th><th>Profit / loss</th></tr></thead><tbody>${pos.map(p => `<tr><td>${esc(p.symbol)}</td><td>${p.qty < 0 ? "Short" : "Long"}</td><td class="num">${fmt(Math.abs(p.qty), Math.abs(p.qty) % 1 ? 3 : 0)}</td><td class="num">${usd(Math.abs(p.value))}</td><td class="num ${cls(p.pl)}">${usd(p.pl)}</td></tr>`).join("")}</tbody></table></div>` : ""}
       ${todays.length ? `<div class="small" style="margin-top:6px">Orders on ${shortDate(lastDate)}: ${todays.map(o => o.side === "close" || o.action ? `closed ${esc(o.symbol)}` : `${o.side} ${esc(o.symbol)} ${o.notional ? usd(+o.notional) : (o.qty + (o.qty === "1" ? " share" : " shares"))}${o.dry ? " (not sent)" : ""}`).join(" · ")}.</div>` : ""}
     </div>`;
-  }).join("");
+  }).join("") + retiredAccts().map(R => retiredCard(R, false)).join("");
   $("alpWhen").innerHTML = (accounts.length > 1 ? `${accounts.length} paper accounts, one per model · ` : "") + `<button type="button" class="linkbtn" data-view="alpaca">Open the Alpaca tab</button>`;
   const L = accounts[0].limits || {};
   $("alpLimits").textContent = `Paper money only. Hard limits per account: at most ${Math.round((L.maxPosition || .15) * 100)}% in one stock, no leverage, no new trades after a ${Math.round((L.dailyLoss || .04) * 100)}% daily drop, and everything sold and paused after a ${Math.round((L.maxDrawdown || .15) * 100)}% fall from the start. Orders go in during the early afternoon New York time, right after the calls. Shorts are whole shares only, so small accounts can't short every stock at its full size.`;
