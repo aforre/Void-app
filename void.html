@@ -373,7 +373,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (5) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (6) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -469,7 +469,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
     </section>
     <div class="grid" id="marketView">
       <aside class="panel">
-        <div class="wl-head"><span class="label">Watchlist</span><span class="small"><span class="lg"><span class="sig buy">A</span>analysts</span><span class="lg"><span class="sig buy claude">O</span>Opus</span><span class="lg"><span class="sig buy fable">F</span>Fable</span><span class="lg"><span class="sig buy claude max">M</span>Opus max</span></span></div>
+        <div class="wl-head"><span class="label">Watchlist</span><span class="small"><span class="lg"><span class="sig buy">A</span>analysts</span><span class="lg"><span class="sig buy claude">O</span>Opus</span><span class="lg"><span class="sig buy fable">F</span>Fable</span></span></div>
         <form class="add" id="addForm">
           <input id="addInput" placeholder="Add symbol, e.g. AMD" maxlength="10" autocomplete="off" aria-label="Add symbol">
           <button type="submit">Add</button>
@@ -541,7 +541,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
               <div class="tr-tile"><span class="label">Analysts · this stock</span><span class="num tr-pct" id="trA">—</span><span class="small" id="trAn"></span></div>
               <div class="tr-tile"><span class="label">Opus 5.5 · this stock</span><span class="num tr-pct" id="trO">—</span><span class="small" id="trOn"></span></div>
               <div class="tr-tile"><span class="label">Fable 5.1 · this stock</span><span class="num tr-pct" id="trF">—</span><span class="small" id="trFn"></span></div>
-              <div class="tr-tile"><span class="label">Opus 5.5 max · this stock</span><span class="num tr-pct" id="trM">—</span><span class="small" id="trMn"></span></div>
+              <div class="tr-tile"><span class="label">Opus 5.5 max (retired) · this stock</span><span class="num tr-pct" id="trM">—</span><span class="small" id="trMn"></span></div>
             </div>
             <div class="small" id="trAll" style="margin-top:10px"></div>
             <div class="small" id="trConf" style="margin-top:4px"></div>
@@ -779,7 +779,13 @@ function lastSession(){
 // Which Claude calls belong to which view (calls made before daily calls existed are one-month calls)
 const callH = c => c.h || "month";
 // Two Claude models make calls on identical data; calls from before the comparison are Opus 5.5
-const MODELS = [{key:"opus", label:"Opus 5.5", cls:"claude", color:"--up", tr:"trO", slot:"alpaca"}, {key:"fable", label:"Fable 5.1", cls:"claude fable", color:"--accent2", tr:"trF", slot:"alpaca2"}, {key:"opusmax", label:"Opus 5.5 max", cls:"claude max", color:"--amber", tr:"trM", slot:"alpaca3"}];
+const MODELS = [{key:"opus", label:"Opus 5.5", cls:"claude", color:"--up", tr:"trO", slot:"alpaca"}, {key:"fable", label:"Fable 5.1", cls:"claude fable", color:"--accent2", tr:"trF", slot:"alpaca2"}, {key:"opusmax", label:"Opus 5.5 max", cls:"claude max", color:"--amber", tr:"trM", slot:"alpaca3", retired:"Dec 10"}];
+// A retired model made no calls after that date: its history stays in the race and track record, marked as retired,
+// but it isn't shown as a current call or counted in the All accounts box
+const mName = m => m.retired ? `${m.label} (retired ${m.retired})` : m.label;
+const ACTIVE = () => MODELS.filter(m => !m.retired);
+// An account's name from what it trades: Opus with money split by confidence is "Opus Conviction"
+const acctName = (base, style) => style === "wconf" ? `${base.label.split(" ")[0]} Conviction` : base.label;
 const modelOf = c => c.m || "opus";
 // Claude calls before this date were a practice day (made after the close, on an older setup): shown, but not counted
 const COUNT_FROM = "2026-11-06";
@@ -1039,11 +1045,11 @@ function costText(){
   return `Claude cost about $${mtd.toFixed(2)} this month` + (run && run.cost ? ` (latest run $${run.cost.toFixed(2)}, ${run.searches} web searches).` : ".");
 }
 function claudeBadge(s){
-  return MODELS.map(m => { const c = latestClaude(s, horizon, m.key); return c ? `<span class="sig ${m.cls} ${c.sig.toLowerCase()}" title="${m.label}'s ${H[horizon].label} call, ${shortDate(c.date)}">${c.sig}</span>` : ""; }).join("");
+  return ACTIVE().map(m => { const c = latestClaude(s, horizon, m.key); return c ? `<span class="sig ${m.cls} ${c.sig.toLowerCase()}" title="${m.label}'s ${H[horizon].label} call, ${shortDate(c.date)}">${c.sig}</span>` : ""; }).join("");
 }
 function renderClaude(){
   const rows = [];
-  for (const m of MODELS){
+  for (const m of ACTIVE()){
     const c = latestClaude(sel, horizon, m.key);
     if (!c){ if (m.key === "opus" || calls.some(x => x.src==="claude" && modelOf(x)===m.key)) rows.push(`<div class="model-row"><span class="label">${m.label}</span><span class="sig big ${m.cls}">—</span><p class="c-reason small">No ${H[horizon].label} call yet.</p></div>`); continue; }
     const same = ["day","week","month"].map(h => { const x = calls.find(y => y.src==="claude" && !y.kind && modelOf(y)===m.key && y.s===sel && y.date===c.date && callH(y)===h); return x ? `next ${h} ${x.sig}${typeof x.conf === "number" ? ` (${x.conf}%)` : ""}` : null; }).filter(Boolean);
@@ -1085,7 +1091,7 @@ function renderTrack(){
     }).filter(Boolean);
     $("trConf").textContent = lines.length ? `Right by stated confidence, ${H[horizon].label}, all stocks: ${lines.join(" · ")}. Well-calibrated calls are right more often at higher confidence.` : "";
   }
-  $("trAll").textContent = `All stocks, ${H[horizon].label}: analysts ${pct(aa)} · ${MODELS.map(m => `${m.label} ${pct(byModel[m.key])}`).join(" · ")} · Last checked ${new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}`;
+  $("trAll").textContent = `All stocks, ${H[horizon].label}: analysts ${pct(aa)} · ${MODELS.map(m => `${mName(m)} ${pct(byModel[m.key])}`).join(" · ")} · Last checked ${new Date().toLocaleTimeString([], {hour:"numeric",minute:"2-digit"})}`;
   $("trRows").innerHTML = mine.length ? mine.slice(0, 60).map(c => {
     const g = grade(c, horizon);
     const res = isPractice(c) ? `<span class="small">Practice day, not counted${g.state==="graded" ? ` (was ${g.outcome})` : ""}</span>`
@@ -1248,7 +1254,7 @@ function noCallsReason(){
 // ---------- all accounts: the paper race's models plus your own paper account, added up ----------
 function renderAllSum(){
   if (!$("allSum") || pfNow == null) return;
-  const accts = [...MODELS.map(m => ({label: m.label, color: m.color, v: raceNow?.v[m.key] ?? RACE_START, start: RACE_START})),
+  const accts = [...ACTIVE().map(m => ({label: m.label, color: m.color, v: raceNow?.v[m.key] ?? RACE_START, start: RACE_START})),
                  {label: "You", color: "--fg", v: pfNow, start: START_CASH}];
   const total = accts.reduce((a, x) => a + x.v, 0), start = accts.reduce((a, x) => a + x.start, 0), ret = total - start;
   $("aVal").textContent = usd(total);
@@ -1257,7 +1263,7 @@ function renderAllSum(){
   $("aList").innerHTML = accts.map(x => { const c = (x.v / x.start - 1) * 100;
     return `<span class="acct"><span><i class="key" style="background:var(${x.color})"></i>${x.label}</span><span class="num">${usd(x.v)}</span><span class="num ${cls(c)}">${sgn(c, "%")}</span></span>`; }).join("")
     + (noCallsReason() ? `<span class="small down" style="width:100%">${esc(noCallsReason())}</span>`
-      : `<span class="small" style="width:100%">The paper race's three models (style: ${esc(raceNow?.style || "All calls")}, after trading costs) plus your own paper account, each started with ${usd(RACE_START)}.</span>`);
+      : `<span class="small" style="width:100%">The paper race's models still trading (style: ${esc(raceNow?.style || "All calls")}, after trading costs) plus your own paper account, each started with ${usd(RACE_START)}.</span>`);
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 
@@ -1380,13 +1386,14 @@ function liveSlot(){
   const [model, style] = (A.strategy || "opus:conf").split(":");
   const base = MODELS.find(x => x.key === model) || {label: model};
   const mode = A.mode === "live" ? "REAL MONEY" : A.mode === "off" ? "real money, switched off" : "real money, DRY RUN (nothing sent)";
-  return {...A, realMoney: true, strategy: `${model}:${style}`, model: {key: "live", label: `${base.label} · ${mode}`, color: "--down", slot: "alpacaLive"}};
+  return {...A, realMoney: true, strategy: `${model}:${style}`, model: {key: "live", label: `${acctName(base, style)} · ${mode}`, color: "--down", slot: "alpacaLive"}};
 }
 // An account's display: its slot's colour, labelled by the model it trades now (the third account switched from
 // Opus 5.5 max to Opus 5.5 sized by confidence on Dec 10, 2026)
 function acctModel(m, A){
   const model = (A?.strategy || "").split(":")[0], base = MODELS.find(x => x.key === model);
-  return base && base.key !== m.key ? {...m, label: base.label} : m;
+  const style = (A?.strategy || "").split(":")[1];
+  return base && (base.key !== m.key || style === "wconf") ? {...m, label: acctName(base, style)} : m;
 }
 function alpSlot(m){
   const A = cloudState?.[m.slot], L = alpLive[m.key];
@@ -1397,7 +1404,7 @@ function alpSlot(m){
     account: {equity: eq, lastEquity: +a.last_equity || eq, cash: +a.cash, status: a.status, at: new Date(L.at).toISOString()},
     positions: L.pos.map(p => ({symbol: p.symbol, qty: +p.qty, value: +p.market_value, pl: +p.unrealized_pl, entry: +p.avg_entry_price, price: +p.current_price, plpc: +p.unrealized_plpc, dayPl: +p.unrealized_intraday_pl, change: +p.change_today}))};
 }
-const STYLE_NAMES = {all:"all calls", conf:"confident only", wconf:"confident, sized by confidence", long:"long only"};
+const STYLE_NAMES = {all:"all calls", conf:"confident only", wconf:"confident calls, money split by confidence (conviction)", long:"long only"};
 const fmtTime = ms => new Date(ms).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"});
 function renderAlpView(){
   if (!$("alpView") || $("alpView").hidden) return;
@@ -1517,7 +1524,7 @@ $("alpRefresh").addEventListener("click", () => refreshAlpaca(true));
 $("alpOpenSettings").addEventListener("click", () => { toggleSettings(true); $("alpKeyRows").scrollIntoView({block:"center"}); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !$("alpView").hidden) refreshAlpaca(); scheduleAlpaca(); });
 window.addEventListener("resize", () => { if (!$("alpView").hidden) drawAlpChart(); });
-$("alpKeyRows").innerHTML = MODELS.map(m => `<span class="small">${m.key === "opusmax" ? "Third account (Void OpusMax)" : m.label}</span><input id="alpId_${m.key}" autocomplete="off" spellcheck="false" placeholder="Key ID (PK…)" aria-label="${m.label} Alpaca key ID"><input id="alpSec_${m.key}" type="password" autocomplete="off" spellcheck="false" placeholder="Secret key" aria-label="${m.label} Alpaca secret key">`).join("");
+$("alpKeyRows").innerHTML = MODELS.map(m => `<span class="small">${m.key === "opusmax" ? "Opus Conviction (third account, called Void OpusMax at Alpaca)" : m.label}</span><input id="alpId_${m.key}" autocomplete="off" spellcheck="false" placeholder="Key ID (PK…)" aria-label="${m.label} Alpaca key ID"><input id="alpSec_${m.key}" type="password" autocomplete="off" spellcheck="false" placeholder="Secret key" aria-label="${m.label} Alpaca secret key">`).join("");
 
 function renderAlpaca(){
   const panel = $("alpacaPanel"); if (!panel) return;
@@ -1596,7 +1603,7 @@ function renderCongress(){
   const G = D.grades;
   $("cgTable").innerHTML = `<table class="race-tbl"><thead><tr><th>Calls graded right</th><th>Next week</th><th>Next month</th><th>Avg vs S&amp;P, 1 month</th><th>3 months</th></tr></thead><tbody>
     ${cg(G.pelosi.Buy, "Pelosi buys")}${cg(G.pelosi.Sell, "Pelosi sales")}${cg(G.house.Buy, "House buys")}${cg(G.house.Sell, "House sales")}
-    ${MODELS.map(m => own(calls.filter(c => c.src === "claude" && !c.kind && !isPractice(c) && modelOf(c) === m.key), m.label)).join("")}
+    ${MODELS.map(m => own(calls.filter(c => c.src === "claude" && !c.kind && !isPractice(c) && modelOf(c) === m.key), mName(m))).join("")}
     ${own(calls.filter(c => c.src === "analyst"), "Wall Street analysts")}</tbody></table>`;
   $("cgNote").textContent = `A Buy is right when the stock beats the S&P 500 by more than 1 point in a week or 2 points in a month (a Sell when it trails by as much), the same rule as every call in Void. Members only report buys and sales, never Holds, so their calls are never right by doing nothing. "Avg vs S&P" is how far the stocks ran ahead of the index on average, counted from the trading day after each report.`;
 
@@ -1654,7 +1661,7 @@ function renderRaceInto(ids, list, isBacktest){
   if (!isBacktest){ raceNow = {style: R.style.label, v: Object.fromEntries(MODELS.map(m => [m.key, R.runs[m.key].v]))}; renderAllSum(); }
   const shown = MODELS.filter(m => !isBacktest || list.some(c => modelOf(c) === m.key));   // the backtest only replayed some models
   for (const m of MODELS) if (!shown.includes(m)) delete R.lines[m.key];
-  const tiles = [...shown.map(m => ({key:m.key, label:m.label, color:m.color})), {key:"spy", label:"S&P 500", color:"--muted"}];
+  const tiles = [...shown.map(m => ({key:m.key, label:mName(m), color:m.color})), {key:"spy", label:"S&P 500", color:"--muted"}];
   $(ids.sum).innerHTML = tiles.map(t => {
     const run = R.runs[t.key], v = t.key === "spy" ? R.lines.spy[R.lines.spy.length - 1] : run.v, chg = (v / RACE_START - 1) * 100;
     let sub;
@@ -1668,7 +1675,7 @@ function renderRaceInto(ids, list, isBacktest){
     : R.dates.length ? `${R.dates.length} ${unit}${R.dates.length > 1 ? "s" : ""} since ${shortDate(R.dates[0])}${R.pending ? " · latest still open" : ""}` : (noCallsReason() || "Starts with the first calls");
   // all styles at a glance, after costs
   const rows = STYLES.map(s => { const r = raceFor(list, s.key); return `<tr${s.key === raceStyle ? ' class="sel"' : ""}><td>${s.label}</td>${shown.map(m => { const x = r.runs[m.key]; if (!x.points.length) return `<td class="num small">—</td>`; const c = (x.v / RACE_START - 1) * 100; return `<td class="num"><span class="${cls(c)}">${sgn(c,"%")}</span></td>`; }).join("")}<td class="num">${r.dates.length ? sgn((r.lines.spy[r.lines.spy.length - 1] / RACE_START - 1) * 100, "%") : "—"}</td></tr>`; }).join("");
-  $(ids.table).innerHTML = `<table class="race-tbl"><thead><tr><th>After costs</th>${shown.map(m => `<th>${m.label}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>`;
+  $(ids.table).innerHTML = `<table class="race-tbl"><thead><tr><th>After costs</th>${shown.map(m => `<th>${mName(m)}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>`;
   $(ids.about).textContent = `${R.style.about} Costs: ${raceCost}% per round trip, charged only on positions that change. Each model starts with $100,000 of paper money.`;
   const mk = MODELS.map(m => {
     const xs = list.filter(c => c.src==="claude" && c.kind==="market" && !isPractice(c) && modelOf(c)===m.key).map(c => ({c, g: grade(c, "day")}));
