@@ -33,7 +33,7 @@
   window.addEventListener("load", function(){ setTimeout(check, 4000); });
 })();
 </script>
-<script>try{var t=JSON.parse(localStorage.getItem("ticker:theme")||'"system"');if(t==="light"||t==="dark")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
+<script>try{var t=JSON.parse(localStorage.getItem("ticker:theme")||'"system"');if(t==="light"||t==="dark"||t==="black")document.documentElement.setAttribute("data-theme",t);}catch(e){}</script>
 <link rel="icon" type="image/png" sizes="256x256" href="icons/planet-256.png" id="favicon">
 <link rel="apple-touch-icon" sizes="180x180" href="icons/planet-touch-180.png" id="touchicon">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -54,6 +54,11 @@
 :root[data-theme="dark"]{
   --bg:#0d0f11; --surface:#15181b; --fg:#eceef0; --muted:#8a939c; --line:#24292e;
   --up:#33c48d; --down:#ff5c66; --accent:#eceef0; --chip:#1d2125; --accent2:#a48cff; --amber:#f0a53a; --blue:#6aa5ff; color-scheme:dark;
+}
+/* Black: Night with a pure black background, to match the icons */
+:root[data-theme="black"]{
+  --bg:#000000; --surface:#08080a; --fg:#eceef0; --muted:#878e96; --line:#1b1d21;
+  --up:#33c48d; --down:#ff5c66; --accent:#eceef0; --chip:#121317; --accent2:#a48cff; --amber:#f0a53a; --blue:#6aa5ff; color-scheme:dark;
 }
 *{box-sizing:border-box}
 [hidden]{display:none !important}   /* elements marked hidden stay hidden, whatever their layout rule says */
@@ -203,7 +208,7 @@ header .status{justify-self:end}
 .seg.race-seg{margin:0;display:inline-grid;grid-template-columns:repeat(4,auto);border:1px solid var(--line)}
 .seg.race-seg button{padding:5px 10px;font-size:12px;color:var(--fg)}
 .seg.race-seg button.on{background:var(--fg);color:var(--bg);box-shadow:none}
-.seg.theme-seg{margin:0;display:inline-grid;grid-template-columns:repeat(3,auto);border:1px solid var(--line);width:max-content}
+.seg.theme-seg{margin:0;display:inline-grid;grid-template-columns:repeat(4,auto);border:1px solid var(--line);width:max-content;max-width:100%}
 .seg.theme-seg button{padding:6px 14px;font-size:13px;color:var(--fg)}
 .seg.theme-seg button.on{background:var(--fg);color:var(--bg);box-shadow:none}
 .cost-ctl input{width:64px;margin:0 4px;border:1px solid var(--line);background:var(--bg);border-radius:6px;padding:4px 6px;font-family:var(--mono)}
@@ -363,6 +368,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <div class="seg theme-seg" id="themeSeg" role="radiogroup" aria-label="Appearance">
             <button type="button" data-theme-pick="light" role="radio">Day</button>
             <button type="button" data-theme-pick="dark" role="radio">Night</button>
+            <button type="button" data-theme-pick="black" role="radio">Black</button>
             <button type="button" data-theme-pick="system" role="radio">Match Windows</button>
           </div>
           <span class="small">Night mode switches straight away and is remembered on this computer.</span>
@@ -1852,13 +1858,13 @@ $("resetPf").onclick = () => {
   pf = {cash:START_CASH, pos:{}, hist:[]}; store.set("pf", pf); resetArmed=false; $("resetPf").textContent="Reset account"; renderPf(); renderTicket();
 };
 window.addEventListener("resize", () => { drawChart(); renderRace(); });
-// ---------- appearance: Day / Night / Match Windows ----------
+// ---------- appearance: Day / Night / Black / Match Windows ----------
 const darkQuery = matchMedia("(prefers-color-scheme: dark)");
 function applyTheme(t){
-  if (!["light", "dark", "system"].includes(t)) t = "system";
+  if (!["light", "dark", "black", "system"].includes(t)) t = "system";
   if (t === "system") document.documentElement.removeAttribute("data-theme"); else document.documentElement.setAttribute("data-theme", t);
   const night = t === "dark" || (t === "system" && darkQuery.matches);
-  $("themeColor")?.setAttribute("content", night ? "#0d0f11" : "#14171a");
+  $("themeColor")?.setAttribute("content", t === "black" ? "#000000" : night ? "#0d0f11" : "#14171a");
   document.querySelectorAll("[data-theme-pick]").forEach(b => { const on = b.dataset.themePick === t; b.classList.toggle("on", on); b.setAttribute("aria-checked", on); });
   // charts and the analyst bar are drawn with the current colours, so redraw them
   try{ drawChart(); renderRace(); renderRec(); drawAlpChart(); }catch{}
