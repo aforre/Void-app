@@ -315,7 +315,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Nov 7, 2026 (8) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -1163,6 +1163,8 @@ const STYLES = [
    about:"Splits its money equally across all of its next-day calls every trading day: buys the Buys, short-sells the Sells, holds to the next close. Holds sit out."},
   {key:"conf", label:"Confident only", h:"day",  pick: c => c.sig !== "Hold" && typeof c.conf === "number" && c.conf >= CONF_MIN,
    about:`Like All calls, but only the calls stated at ${CONF_MIN}% confidence or more; cash on days with none. The ${CONF_MIN}% threshold was picked after seeing the backtest, so the live race is its fair test.`},
+  {key:"wconf", label:"By confidence", h:"day", pick: c => c.sig !== "Hold" && typeof c.conf === "number" && c.conf >= CONF_MIN, weight: c => Math.max(c.conf - 40, 1),
+   about:`Like Confident only, but the money is split by confidence instead of equally: each call gets points for how far it is above 40% (45% gets 5, 55% gets 15), and each stock gets its share of the points.`},
   {key:"long", label:"Long only",      h:"day",  pick: c => c.sig === "Buy",
    about:"Only buys the Buy calls and skips the Sells, so it never short-sells (no borrowing fees or margin in real life). Cash on days with no Buys."},
   {key:"week", label:"Weekly",         h:"week", pick: c => c.sig !== "Hold",
@@ -1195,10 +1197,12 @@ function runPortfolio(list, model, style, universe){
   for (const d of dates){
     const all = byDate.get(d) || [], pending = all.some(x => x.g.state === "pending");
     const xs = all.filter(x => style.pick(x.c));
-    const w = new Map(xs.map(x => [x.c.s, (x.c.sig === "Buy" ? 1 : -1) / xs.length]));
+    // each stock's share of the money: equal, or by confidence for the "By confidence" style
+    const pts = xs.map(x => style.weight ? style.weight(x.c) : 1), tot = pts.reduce((a, b) => a + b, 0) || 1;
+    const w = new Map(xs.map((x, i) => [x.c.s, (x.c.sig === "Buy" ? 1 : -1) * pts[i] / tot]));
     let moved = 0; for (const s of new Set([...w.keys(), ...prev.keys()])) moved += Math.abs((w.get(s) || 0) - (prev.get(s) || 0));
     const cost = (raceCost / 100) / 2 * moved;   // one-way share of a round trip, on the money that changes hands
-    const r = xs.length ? xs.reduce((a, x) => a + (x.c.sig === "Buy" ? x.g.ret : -x.g.ret), 0) / xs.length / 100 : 0;
+    const r = xs.length ? xs.reduce((a, x, i) => a + (x.c.sig === "Buy" ? x.g.ret : -x.g.ret) * pts[i] / tot, 0) / 100 : 0;
     costPaid += v * cost; v = v * (1 - cost) * (1 + r); vg = vg * (1 + r); prev = w;
     points.push({date:d, v, vg, pending, bret: all[0]?.g.bret});
     if (!pending){ if (xs.length){ st.days++; st.trades += xs.length; if (r > 0) st.up++; st.best = st.best == null ? r*100 : Math.max(st.best, r*100); st.worst = st.worst == null ? r*100 : Math.min(st.worst, r*100); } else st.cash++; }
@@ -1261,23 +1265,37 @@ function scheduleAlpaca(){
   alpTimer = setTimeout(async () => { await refreshAlpaca(); scheduleAlpaca(); }, watching ? (alpClock?.is_open ? 15000 : 60000) : 120000);
 }
 // One account as the panels show it: live from Alpaca when keys are set, otherwise what the tracker saved
+// The real-money account: only ever shown from the tracker's saved snapshot (its keys never go into the browser)
+function liveSlot(){
+  const A = cloudState?.alpacaLive; if (!A?.account) return null;
+  const [model, style] = (A.strategy || "opus:conf").split(":");
+  const base = MODELS.find(x => x.key === model) || {label: model};
+  const mode = A.mode === "live" ? "REAL MONEY" : A.mode === "off" ? "real money, switched off" : "real money, DRY RUN (nothing sent)";
+  return {...A, realMoney: true, strategy: `${model}:${style}`, model: {key: "live", label: `${base.label} · ${mode}`, color: "--down", slot: "alpacaLive"}};
+}
+// An account's display: its slot's colour, labelled by the model it trades now (the third account switched from
+// Opus 5.5 max to Opus 5.5 sized by confidence on Dec 10, 2026)
+function acctModel(m, A){
+  const model = (A?.strategy || "").split(":")[0], base = MODELS.find(x => x.key === model);
+  return base && base.key !== m.key ? {...m, label: base.label} : m;
+}
 function alpSlot(m){
   const A = cloudState?.[m.slot], L = alpLive[m.key];
-  if (!L?.acct) return A ? {...A, model: m} : null;
+  if (!L?.acct) return A ? {...A, model: acctModel(m, A)} : null;
   const a = L.acct, eq = +a.equity;
-  return {...(A || {}), model: m, live: true, strategy: A?.strategy || m.key + ":conf",
+  return {...(A || {}), model: acctModel(m, A), live: true, strategy: A?.strategy || m.key + ":conf",
     startEquity: A?.startEquity || (L.hist?.base_value > 0 ? +L.hist.base_value : 5000), startDate: A?.startDate,
     account: {equity: eq, lastEquity: +a.last_equity || eq, cash: +a.cash, status: a.status, at: new Date(L.at).toISOString()},
     positions: L.pos.map(p => ({symbol: p.symbol, qty: +p.qty, value: +p.market_value, pl: +p.unrealized_pl, entry: +p.avg_entry_price, price: +p.current_price, plpc: +p.unrealized_plpc, dayPl: +p.unrealized_intraday_pl, change: +p.change_today}))};
 }
-const STYLE_NAMES = {all:"all calls", conf:"confident only", long:"long only"};
+const STYLE_NAMES = {all:"all calls", conf:"confident only", wconf:"confident, sized by confidence", long:"long only"};
 const fmtTime = ms => new Date(ms).toLocaleTimeString([], {hour:"2-digit", minute:"2-digit", second:"2-digit"});
 function renderAlpView(){
   if (!$("alpView") || $("alpView").hidden) return;
   const has = alpModels().length > 0;
   $("alpSetup").hidden = has;
   $("alpTitle").textContent = has ? "Alpaca paper trading · live from Alpaca" : "Alpaca paper trading · not live yet";
-  const accts = MODELS.map(alpSlot).filter(A => A?.account);
+  const accts = [liveSlot(), ...MODELS.map(alpSlot)].filter(A => A?.account);
   // status line
   const errs = alpModels().filter(m => alpLive[m.key]?.err).map(m => `${m.label}: ${alpLive[m.key].err}`);
   let st = "";
@@ -1317,7 +1335,10 @@ function alpCard(A){
     const why = c ? `<tr class="why"><td colspan="8">${m.label}: next-day ${c.sig}${typeof c.conf === "number" ? `, ${c.conf}% confident` : ""} (${shortDate(c.date)}). ${esc(c.reason || "")}</td></tr>` : "";
     return `<tr${c ? ' class="has-why"' : ""}><td><b>${esc(p.symbol)}</b></td><td>${p.qty < 0 ? "Short" : "Long"}</td><td class="num">${fmt(Math.abs(p.qty), Math.abs(p.qty) % 1 ? 3 : 0)}</td><td class="num">${p.entry ? fmt(p.entry) : "—"}</td><td class="num">${p.price ? fmt(p.price) : "—"}</td><td class="num">${usd(Math.abs(p.value))} <span class="small">${w.toFixed(0)}%</span></td><td class="num ${cls(p.dayPl)}">${p.dayPl != null && !isNaN(p.dayPl) ? usd(p.dayPl) : "—"}</td><td class="num ${cls(p.pl)}">${usd(p.pl)}${p.plpc != null && !isNaN(p.plpc) ? ` <span class="small">${sgn(p.plpc * 100, "%")}</span>` : ""}</td></tr>${why}`;
   }).join("");
-  const orders = (L?.orders || []).slice(0, 12).map(o => {
+  // Live data from the browser when there is some; otherwise the tracker's saved orders (the real-money account, dry runs)
+  const saved = (A.orders || []).slice(-12).reverse().map(o => ({symbol: o.symbol, side: o.side || o.action || "", qty: o.qty, notional: o.notional,
+    filled_qty: o.filledQty, filled_avg_price: o.fillPrice, status: o.dry ? "dry run, not sent" : (o.status || ""), submitted_at: o.filledAt || `${o.date}T17:00:00Z`}));
+  const orders = (L?.orders || saved).slice(0, 12).map(o => {
     const t = new Date(o.filled_at || o.submitted_at || o.created_at), size = o.notional ? usd(+o.notional) : `${fmt(+o.qty, +o.qty % 1 ? 3 : 0)} sh`;
     const fill = +o.filled_qty ? `${fmt(+o.filled_qty, +o.filled_qty % 1 ? 3 : 0)} @ ${fmt(+o.filled_avg_price)}` : "—";
     return `<tr><td class="num">${t.toLocaleString([], {month:"short", day:"numeric", hour:"2-digit", minute:"2-digit"})}</td><td><b>${esc(o.symbol)}</b></td><td class="${o.side === "buy" ? "up" : "down"}">${o.side}</td><td class="num">${size}</td><td class="num">${fill}</td><td>${esc(String(o.status).replace(/_/g, " "))}</td></tr>`;
@@ -1387,18 +1408,18 @@ $("alpRefresh").addEventListener("click", () => refreshAlpaca(true));
 $("alpOpenSettings").addEventListener("click", () => { toggleSettings(true); $("alpKeyRows").scrollIntoView({block:"center"}); });
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && !$("alpView").hidden) refreshAlpaca(); scheduleAlpaca(); });
 window.addEventListener("resize", () => { if (!$("alpView").hidden) drawAlpChart(); });
-$("alpKeyRows").innerHTML = MODELS.map(m => `<span class="small">${m.label}</span><input id="alpId_${m.key}" autocomplete="off" spellcheck="false" placeholder="Key ID (PK…)" aria-label="${m.label} Alpaca key ID"><input id="alpSec_${m.key}" type="password" autocomplete="off" spellcheck="false" placeholder="Secret key" aria-label="${m.label} Alpaca secret key">`).join("");
+$("alpKeyRows").innerHTML = MODELS.map(m => `<span class="small">${m.key === "opusmax" ? "Third account (Void OpusMax)" : m.label}</span><input id="alpId_${m.key}" autocomplete="off" spellcheck="false" placeholder="Key ID (PK…)" aria-label="${m.label} Alpaca key ID"><input id="alpSec_${m.key}" type="password" autocomplete="off" spellcheck="false" placeholder="Secret key" aria-label="${m.label} Alpaca secret key">`).join("");
 
 function renderAlpaca(){
   const panel = $("alpacaPanel"); if (!panel) return;
-  const accounts = MODELS.map(alpSlot).filter(A => A?.account);
+  const accounts = [liveSlot(), ...MODELS.map(alpSlot)].filter(A => A?.account);
   if (!accounts.length){ panel.hidden = true; return; }
   panel.hidden = false;
   const tile = (lab, val, sub, c) => `<div class="race-tile"><span class="label">${lab}</span><span class="num ${c || ""}">${val}</span><span class="small">${sub}</span></div>`;
   $("alpBody").innerHTML = accounts.map(A => {
     const [model, style] = (A.strategy || "opus:conf").split(":");
     const m = A.model || MODELS.find(x => x.key === model) || {label:model, key:model};
-    const styleName = {all:"all calls", conf:"confident only", long:"long only"}[style] || style;
+    const styleName = STYLE_NAMES[style] || style;
     const eq = A.account.equity, start = A.startEquity || eq, last = A.account.lastEquity || eq;
     const since = (eq / start - 1) * 100, today = (eq / last - 1) * 100;
     const invested = (A.positions || []).reduce((a, p) => a + Math.abs(p.value), 0);
@@ -1414,7 +1435,7 @@ function renderAlpaca(){
       ].join("")}</div>
       <div class="small" style="margin-top:8px">${A.paused ? `<b class="down">Paused:</b> ${esc(A.paused)} Resume from the repository's Actions tab: run "Void tracker" with "resume Alpaca" ticked.<br>` : ""}${(A.notes || []).map(esc).join("<br>")}</div>
       ${pos.length ? `<div class="tbl-wrap"><table class="race-tbl"><thead><tr><th>Position</th><th>Side</th><th>Shares</th><th>Value</th><th>Profit / loss</th></tr></thead><tbody>${pos.map(p => `<tr><td>${esc(p.symbol)}</td><td>${p.qty < 0 ? "Short" : "Long"}</td><td class="num">${fmt(Math.abs(p.qty), Math.abs(p.qty) % 1 ? 3 : 0)}</td><td class="num">${usd(Math.abs(p.value))}</td><td class="num ${cls(p.pl)}">${usd(p.pl)}</td></tr>`).join("")}</tbody></table></div>` : ""}
-      ${todays.length ? `<div class="small" style="margin-top:6px">Orders on ${shortDate(lastDate)}: ${todays.map(o => o.side === "close" || o.action ? `closed ${esc(o.symbol)}` : `${o.side} ${esc(o.symbol)} ${o.notional ? usd(+o.notional) : (o.qty + (o.qty === "1" ? " share" : " shares"))}`).join(" · ")}.</div>` : ""}
+      ${todays.length ? `<div class="small" style="margin-top:6px">Orders on ${shortDate(lastDate)}: ${todays.map(o => o.side === "close" || o.action ? `closed ${esc(o.symbol)}` : `${o.side} ${esc(o.symbol)} ${o.notional ? usd(+o.notional) : (o.qty + (o.qty === "1" ? " share" : " shares"))}${o.dry ? " (not sent)" : ""}`).join(" · ")}.</div>` : ""}
     </div>`;
   }).join("");
   $("alpWhen").innerHTML = (accounts.length > 1 ? `${accounts.length} paper accounts, one per model · ` : "") + `<button type="button" class="linkbtn" data-view="alpaca">Open the Alpaca tab</button>`;
