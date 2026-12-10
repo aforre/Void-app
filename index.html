@@ -373,7 +373,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (8) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (9) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -1290,8 +1290,21 @@ let raceCost = (() => { const v = Number(store.get("raceCost", 0.05)); return is
 let raceStyle = store.get("raceStyle", "all");
 if (!STYLES.some(s => s.key === raceStyle)) raceStyle = "all";
 
-// One model trading one style over a list of calls
-function runPortfolio(list, model, style, universe){
+// Prices at each day's call time (any model's call carries the stock's price and the S&P's then)
+function callPrices(list){
+  const at = new Map();
+  for (const c of list){
+    if (c.src !== "claude" || c.kind || isPractice(c) || callH(c) !== "day" || !c.px) continue;
+    if (!at.has(c.date)) at.set(c.date, {px: new Map(), spx: c.spx || null});
+    const e = at.get(c.date); if (!e.px.has(c.s)) e.px.set(c.s, c.px); if (!e.spx && c.spx) e.spx = c.spx;
+  }
+  return at;
+}
+// One model trading one style over a list of calls.
+// Next-day styles follow the real accounts: positions are set at each call time and held until this model's next call
+// time (a day it missed is held, not sold), so no part of a day is counted twice. The last positions run to the latest
+// close (or the live price). Weekly style: each week's calls run their 7 days, then the next week's start.
+function runPortfolio(list, model, style, universe, at){
   const byDate = new Map();
   for (const c of list){
     if (c.src !== "claude" || c.kind || isPractice(c) || modelOf(c) !== model || callH(c) !== style.h) continue;
@@ -1299,43 +1312,60 @@ function runPortfolio(list, model, style, universe){
     if (!byDate.has(c.date)) byDate.set(c.date, []);
     byDate.get(c.date).push({c, g});
   }
-  // every date any model made calls: a day this model missed counts as a day in cash (positions sold)
-  let dates = [...(universe || byDate.keys())].sort();
+  const ledger = style.h === "day";
+  if (ledger && !at) at = callPrices(list);
+  let dates = ledger ? [...byDate.keys()].sort() : [...(universe || byDate.keys())].sort();
   if (style.h === "week"){   // rebalance only once the previous week's positions have run their course
     const keep = []; let free = "";
     for (const d of dates){ if (byDate.has(d) && d >= free){ keep.push(d); free = byDate.get(d)[0].g.end; } }
     dates = keep;
   }
+  // a position's return from its call to the next call time; the last one runs to the close it is graded on
+  const hold = (x, next) => {
+    if (!next) return {ret: x.g.ret, bret: x.g.bret, pending: x.g.state === "pending"};
+    const e = at.get(next), p1 = e?.px.get(x.c.s) ?? priceOn(x.c.s, next)?.px, b1 = e?.spx ?? priceOn(BENCH, next)?.px;
+    return {ret: p1 ? (p1 / x.c.px - 1) * 100 : x.g.ret, bret: b1 && x.c.spx ? (b1 / x.c.spx - 1) * 100 : x.g.bret, pending: false};
+  };
   let v = RACE_START, vg = RACE_START, prev = new Map(), costPaid = 0;
   const st = {days:0, up:0, best:null, worst:null, trades:0, cash:0};
   const points = [];
-  for (const d of dates){
-    const all = byDate.get(d) || [], pending = all.some(x => x.g.state === "pending");
+  dates.forEach((d, i) => {
+    const next = ledger ? dates[i + 1] : null;
+    const all = (byDate.get(d) || []).map(x => ledger ? {...x, h: hold(x, next)} : {...x, h: {ret: x.g.ret, bret: x.g.bret, pending: x.g.state === "pending"}});
+    const pending = all.some(x => x.h.pending);
     const xs = all.filter(x => style.pick(x.c));
     // each stock's share of the money: equal, or by confidence for the "By confidence" style
     const pts = xs.map(x => style.weight ? style.weight(x.c) : 1), tot = pts.reduce((a, b) => a + b, 0) || 1;
     const w = new Map(xs.map((x, i) => [x.c.s, (x.c.sig === "Buy" ? 1 : -1) * pts[i] / tot]));
     let moved = 0; for (const s of new Set([...w.keys(), ...prev.keys()])) moved += Math.abs((w.get(s) || 0) - (prev.get(s) || 0));
     const cost = (raceCost / 100) / 2 * moved;   // one-way share of a round trip, on the money that changes hands
-    const r = xs.length ? xs.reduce((a, x, i) => a + (x.c.sig === "Buy" ? x.g.ret : -x.g.ret) * pts[i] / tot, 0) / 100 : 0;
+    const r = xs.length ? xs.reduce((a, x, i) => a + (x.c.sig === "Buy" ? x.h.ret : -x.h.ret) * pts[i] / tot, 0) / 100 : 0;
     costPaid += v * cost; v = v * (1 - cost) * (1 + r); vg = vg * (1 + r); prev = w;
-    points.push({date:d, v, vg, pending, bret: all[0]?.g.bret});
+    points.push({date:d, v, vg, pending, bret: all[0]?.h.bret});
     if (!pending){ if (xs.length){ st.days++; st.trades += xs.length; if (r > 0) st.up++; st.best = st.best == null ? r*100 : Math.max(st.best, r*100); st.worst = st.worst == null ? r*100 : Math.min(st.worst, r*100); } else st.cash++; }
-  }
+  });
   return {points, st, v, vg, costPaid, pending: points.length ? points[points.length - 1].pending : false};
 }
 function raceFor(list, styleKey){
   const style = STYLES.find(s => s.key === styleKey) || STYLES[0];
   const universe = new Set(list.filter(c => c.src === "claude" && !c.kind && !isPractice(c) && callH(c) === style.h && grade(c, style.h).state !== "nodata").map(c => c.date));
-  const runs = Object.fromEntries(MODELS.map(m => [m.key, runPortfolio(list, m.key, style, universe)]));
+  const at = style.h === "day" ? callPrices(list) : null;
+  const runs = Object.fromEntries(MODELS.map(m => [m.key, runPortfolio(list, m.key, style, universe, at)]));
   const dates = [...new Set(Object.values(runs).flatMap(r => r.points.map(p => p.date)))].sort();
   const lines = {spy: [RACE_START]};
   for (const m of MODELS){
     const byD = new Map(runs[m.key].points.map(p => [p.date, p.v])); let last = RACE_START;
     lines[m.key] = [RACE_START, ...dates.map(d => (last = byD.has(d) ? byD.get(d) : last))];
   }
+  // The S&P 500, held the whole time: from the first call time to each next one, the last leg to the latest close
   let s = RACE_START;
-  for (const d of dates){ const p = Object.values(runs).flatMap(r => r.points).find(x => x.date === d && x.bret != null); s *= 1 + (p ? p.bret : 0) / 100; lines.spy.push(s); }
+  dates.forEach((d, i) => {
+    let b = null;
+    const e0 = at?.get(d), e1 = at?.get(dates[i + 1]);
+    if (e0?.spx && e1?.spx) b = (e1.spx / e0.spx - 1) * 100;
+    else { const p = Object.values(runs).flatMap(r => r.points).find(x => x.date === d && x.bret != null); b = p ? p.bret : 0; }
+    s *= 1 + b / 100; lines.spy.push(s);
+  });
   return {style, runs, dates, lines, pending: Object.values(runs).some(r => r.pending)};
 }
 // ---------- Alpaca paper account (traded by the cloud tracker) ----------
