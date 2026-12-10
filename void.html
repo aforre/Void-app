@@ -276,6 +276,11 @@ canvas{width:100%;height:240px;display:block}
 .pf{padding:18px 0 6px}
 .pf-sum{display:flex;gap:28px;padding:0 18px 14px;flex-wrap:wrap}
 .pf-sum .num{font-size:20px;display:block;margin-top:2px}
+.all-sum{padding-top:16px;margin-bottom:24px}
+.all-list{display:flex;flex-wrap:wrap;gap:6px 22px;padding:12px 18px 14px;border-top:1px solid var(--line)}
+.all-list .acct{display:flex;gap:8px;align-items:baseline;font-size:13px}
+.all-list .acct .num{font-family:var(--mono)}
+.all-list .key{display:inline-block;width:14px;height:3px;border-radius:2px;margin-right:6px;vertical-align:middle}
 .tbl-wrap{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:14px}
 th,td{padding:9px 12px;text-align:right;border-top:1px solid var(--line);white-space:nowrap}
@@ -368,7 +373,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (3) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (4) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -454,6 +459,14 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
       <div id="alpCards"></div>
     </section>
 
+    <section class="panel pf all-sum" id="allSum">
+      <div class="pf-sum">
+        <div><span class="label">All accounts</span><span class="num" id="aVal">—</span></div>
+        <div><span class="label">Total return</span><span class="num" id="aRet">—</span></div>
+        <div><span class="label">Started with</span><span class="num" id="aStart">—</span></div>
+      </div>
+      <div class="all-list" id="aList"></div>
+    </section>
     <div class="grid" id="marketView">
       <aside class="panel">
         <div class="wl-head"><span class="label">Watchlist</span><span class="small"><span class="lg"><span class="sig buy">A</span>analysts</span><span class="lg"><span class="sig buy claude">O</span>Opus</span><span class="lg"><span class="sig buy fable">F</span>Fable</span><span class="lg"><span class="sig buy claude max">M</span>Opus max</span></span></div>
@@ -644,6 +657,7 @@ var qrcode=function(){var t=function(t,r){var e=t,n=g[r],o=null,i=0,a=null,u=[],
 (() => {
 const API = "https://finnhub.io/api/v1";
 const START_CASH = 100000;
+let pfNow = null, raceNow = null;   // current values for the All accounts box at the top
 const DEFAULT_WL = ["AAPL","MSFT","NVDA","AMZN","GOOGL","META","TSLA"];
 const $ = id => document.getElementById(id);
 const store = {
@@ -1216,11 +1230,25 @@ function renderPf(){
   });
   $("pos").innerHTML = rows.join(""); $("posEmpty").hidden = rows.length>0;
   const total = pf.cash + mv, ret = total - START_CASH;
+  pfNow = total; renderAllSum();
   $("pVal").textContent = usd(total); $("pCash").textContent = usd(pf.cash);
   $("pRet").innerHTML = `<span class="${cls(ret)}">${sgn(ret)} (${sgn(ret/START_CASH*100,"%")})</span>`;
   $("hist").innerHTML = pf.hist.length ? pf.hist.slice().reverse().map(h =>
     `<div><span><b class="${h.side==="buy"?"up":"down"}">${h.side.toUpperCase()}</b> ${h.qty} ${h.s} @ ${fmt(h.px)}</span><span>${new Date(h.t).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</span></div>`).join("")
     : `<div>No orders yet.</div>`;
+}
+// ---------- all accounts: the paper race's models plus your own paper account, added up ----------
+function renderAllSum(){
+  if (!$("allSum") || pfNow == null) return;
+  const accts = [...MODELS.map(m => ({label: m.label, color: m.color, v: raceNow?.v[m.key] ?? RACE_START, start: RACE_START})),
+                 {label: "You", color: "--fg", v: pfNow, start: START_CASH}];
+  const total = accts.reduce((a, x) => a + x.v, 0), start = accts.reduce((a, x) => a + x.start, 0), ret = total - start;
+  $("aVal").textContent = usd(total);
+  $("aRet").innerHTML = `<span class="${cls(ret)}">${sgn(ret)} (${sgn(ret / start * 100, "%")})</span>`;
+  $("aStart").textContent = usd(start);
+  $("aList").innerHTML = accts.map(x => { const c = (x.v / x.start - 1) * 100;
+    return `<span class="acct"><span><i class="key" style="background:var(${x.color})"></i>${x.label}</span><span class="num">${usd(x.v)}</span><span class="num ${cls(c)}">${sgn(c, "%")}</span></span>`; }).join("")
+    + `<span class="small" style="width:100%">The paper race's three models (style: ${esc(raceNow?.style || "All calls")}, after trading costs) plus your own paper account, each started with ${usd(RACE_START)}.</span>`;
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 
@@ -1469,7 +1497,7 @@ function drawAlpChart(){
 function setView(v){
   if (v !== "alpaca") v = "market";
   store.set("view", v);
-  $("marketView").hidden = v !== "market"; $("alpView").hidden = v !== "alpaca";
+  $("marketView").hidden = v !== "market"; $("allSum").hidden = v !== "market"; $("alpView").hidden = v !== "alpaca";
   document.querySelectorAll("#viewSeg [data-view]").forEach(b => { const on = b.dataset.view === v; b.classList.toggle("on", on); b.setAttribute("aria-selected", on); });
   if (v === "alpaca"){ renderAlpView(); if (alpModels().length) refreshAlpaca(true).finally(scheduleAlpaca); }
   else { try{ drawChart(); renderRace(); }catch{} scheduleAlpaca(); }
@@ -1614,6 +1642,7 @@ function renderRaceInto(ids, list, isBacktest){
   $(ids.ctl).innerHTML = `<div class="seg race-seg" role="group" aria-label="Portfolio style">${STYLES.map(s => `<button type="button" data-style="${s.key}" class="${s.key === raceStyle ? "on" : ""}">${s.label}</button>`).join("")}</div>
     <label class="small cost-ctl">Trading cost per round trip <input type="number" min="0" max="2" step="0.01" value="${raceCost}" data-cost aria-label="Trading cost per round trip, percent">%</label>`;
   const R = raceFor(list, raceStyle);
+  if (!isBacktest){ raceNow = {style: R.style.label, v: Object.fromEntries(MODELS.map(m => [m.key, R.runs[m.key].v]))}; renderAllSum(); }
   const shown = MODELS.filter(m => !isBacktest || list.some(c => modelOf(c) === m.key));   // the backtest only replayed some models
   for (const m of MODELS) if (!shown.includes(m)) delete R.lines[m.key];
   const tiles = [...shown.map(m => ({key:m.key, label:m.label, color:m.color})), {key:"spy", label:"S&P 500", color:"--muted"}];
