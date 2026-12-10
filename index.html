@@ -28,6 +28,15 @@
       var x = document.createElement("button"); x.textContent = "✕"; x.setAttribute("aria-label", "Close");
       x.setAttribute("style", "position:absolute;top:6px;right:8px;border:0;background:none;color:#b00020;font-size:18px;cursor:pointer");
       x.onclick = function(){ box.remove(); }; box.appendChild(x); document.body.appendChild(box);
+      // On the PC, a downloaded update that can't start goes back to the copy before it
+      if (location.protocol === "http:" && window.caches) caches.keys().then(function(keys){
+        return Promise.all(keys.filter(function(k){ return k.indexOf("void-app") === 0; }).map(function(k){
+          return caches.open(k).then(function(c){ return c.match(new URL("void-previous.html", location.href).href).then(function(prev){
+            if (!prev) return false;
+            return c.put(new URL("void.html", location.href).href, prev).then(function(){ return c.delete(new URL("void-previous.html", location.href).href); }).then(function(){ return true; });
+          }); });
+        }));
+      }).then(function(done){ if (done.some(Boolean)) box.firstChild.textContent += "\nVoid has gone back to the previous version: close it and open it again.\n"; }).catch(function(){});
     }catch(e){}
   }
   window.addEventListener("load", function(){ setTimeout(check, 4000); });
@@ -359,7 +368,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (2) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -1995,9 +2004,12 @@ $("moveLoad2").onclick = () => importData($("moveIn2").value, $("moveLoadMsg2"))
 
 // ---------- self-update from GitHub (installed app + cloud tracker only) ----------
 // The offline helper (sw.js) version this page expects. When sw.js changes, bump CACHE there and this together.
-const SW_CACHE = "void-app-v3";
+const SW_CACHE = "void-app-v4";
+const FROM_GITHUB = "x-void-from-github";   // marks copies downloaded from GitHub: the offline helper prefers them to the Void folder
 // Void opens from a copy saved by its service worker. When the repository's app/void.html differs
 // from that copy, download it into the copy and offer to reopen, so the launcher isn't needed for updates.
+// The previous copy is kept as void-previous.html: if a new version ever fails to start, the error box in
+// <head> puts it back.
 async function gitBlobSha(buf){
   const head = new TextEncoder().encode(`blob ${buf.byteLength}\0`), all = new Uint8Array(head.length + buf.byteLength);
   all.set(head); all.set(new Uint8Array(buf), head.length);
@@ -2034,20 +2046,27 @@ async function checkForUpdate(){
     const r = await gh("app/void.html", {raw: true}); if (!r.ok) return setUpdateStatus(`Download failed (GitHub error ${r.status}).`);
     const html = await r.arrayBuffer();
     if (await gitBlobSha(html) !== remote) return setUpdateStatus("The download was incomplete; try again in a minute.");
-    const url = new URL("void.html", location.href).href;
-    for (const k of await caches.keys()) if (k.startsWith("void-app")) await (await caches.open(k)).put(url, new Response(html, {headers: {"Content-Type": "text/html; charset=utf-8"}}));
-    // Needs the launcher once if the new page expects a newer offline helper, or the manifest (icons) changed
-    const expects = /const SW_CACHE = "([^"]+)"/.exec(new TextDecoder().decode(html))?.[1];
-    let needsLauncher = !!expects && !(await caches.keys()).includes(expects);
+    const url = new URL("void.html", location.href).href, prevUrl = new URL("void-previous.html", location.href).href;
+    const marked = (buf, type) => new Response(buf, {headers: {"Content-Type": type, [FROM_GITHUB]: "1"}});
+    for (const k of await caches.keys()) if (k.startsWith("void-app")){
+      const c = await caches.open(k), cur = await c.match(url, {ignoreSearch: true});
+      if (cur) await c.put(prevUrl, marked(await cur.arrayBuffer(), "text/html; charset=utf-8"));
+      await c.put(url, marked(html, "text/html; charset=utf-8"));
+    }
+    // the manifest (app name, icons) comes from GitHub too
     const [ms, ml] = await Promise.all([meta("manifest.webmanifest"), savedCopy("manifest.webmanifest")]);
-    if (ms && ml && await gitBlobSha(await ml.arrayBuffer()) !== ms) needsLauncher = true;
-    const launcher = await launcherRunning();
-    $("updateMsg").textContent = needsLauncher
-      ? "Void has been updated. This update also changes the app's installation files, so run Start Void.bat once and then reopen Void."
-      : launcher
-        ? "Void has been updated, but the launcher (Start Void.bat) is still running and makes Void use the files in your folder. Close the launcher window, then reopen Void."
-        : "Void has been updated. Reopen it to use the new version.";
-    $("updateReload").hidden = launcher && !needsLauncher;
+    if (ms && (!ml || await gitBlobSha(await ml.arrayBuffer()) !== ms)){
+      const m = await gh("app/manifest.webmanifest", {raw: true});
+      if (m.ok){ const buf = await m.arrayBuffer(); for (const k of await caches.keys()) if (k.startsWith("void-app")) await (await caches.open(k)).put(new URL("manifest.webmanifest", location.href).href, marked(buf, "application/manifest+json")); }
+    }
+    // Only a new offline helper (sw.js) still needs the Void folder: the browser takes it from nowhere else
+    const expects = /const SW_CACHE = "([^"]+)"/.exec(new TextDecoder().decode(html))?.[1];
+    const needsFolder = !!expects && !(await caches.keys()).includes(expects);
+    const zip = esc(`https://github.com/${encodeURI(cloudRepo)}/archive/refs/heads/main.zip`);
+    $("updateMsg").innerHTML = needsFolder
+      ? `Void has been updated. This update also changes Void's offline helper, which only your Void folder can bring: <a href="${zip}" target="_blank" rel="noopener">download the newest files</a>, copy what's inside its <b>app</b> folder into your Void folder (replace the old files), run Start Void.bat once, then reopen Void.`
+      : "Void has been updated. Reopen it to use the new version.";
+    $("updateReload").hidden = needsFolder;
     $("updateBar").hidden = false;
     setUpdateStatus("Update downloaded. Reopen Void to use it. " + detail);
   }catch(e){ setUpdateStatus("Couldn't check: " + (e?.message || "offline or GitHub unreachable") + "."); }
@@ -2067,7 +2086,7 @@ async function syncAssets(){
         try{
           const r = await gh(`app/${path}`, {raw: true}); if (!r.ok) return;
           const buf = await r.arrayBuffer(), url = new URL(path, location.href).href;
-          for (const k of await caches.keys()) if (k.startsWith("void-app")) await (await caches.open(k)).put(url, new Response(buf, {headers: {"Content-Type": "image/png"}}));
+          for (const k of await caches.keys()) if (k.startsWith("void-app")) await (await caches.open(k)).put(url, new Response(buf, {headers: {"Content-Type": "image/png", [FROM_GITHUB]: "1"}}));
           added++;
         }catch{}
       }));
