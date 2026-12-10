@@ -368,7 +368,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (2) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (3) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -400,12 +400,17 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <span class="small">Use the same paper-trading keys as the repository's GitHub secrets (ALPACA_KEY_ID, ALPACA_FABLE_KEY_ID, ALPACA_OPUSMAX_KEY_ID and their secret keys). They're saved only in this browser, and Void only reads the accounts: it never places orders from here. Alpaca shows a secret key only once; if you generate new keys, put them in the GitHub secrets too, or the tracker stops trading.</span>
         </div>
         <div class="icon-pick">
-          <span style="font-weight:500;font-size:14px">iPhone <span class="small">· set up Void on your phone by scanning a code instead of typing keys</span></span>
-          <div class="set-row" style="margin:0">
+          <span style="font-weight:500;font-size:14px">iPhone <span class="small" id="phoneSub">· set up Void on your phone by scanning a code instead of typing keys</span></span>
+          <div id="phoneUpdate" hidden>
+            <span class="small" style="display:block;margin-bottom:8px">To bring new keys from your PC (for example a new GitHub token): on the PC, open Settings and click <b>Show setup code</b>, then scan it with the iPhone camera. Safari opens Void: tap <b>Copy setup link</b> at the top, come back here, paste it and tap <b>Use this link</b>.</span>
+            <div class="set-row" style="margin:0"><input id="phoneUpdIn" aria-label="Setup link from your PC" placeholder="Paste the setup link here" autocomplete="off" spellcheck="false" autocapitalize="off" inputmode="url"></div>
+            <div style="margin-top:8px"><button type="button" class="btn primary" id="phoneUpdBtn">Use this link</button> <span class="small down" id="phoneUpdMsg"></span></div>
+          </div>
+          <div class="set-row" style="margin:0" id="phoneUrlRow">
             <label for="phoneUrl" class="small">Phone app address</label>
             <input id="phoneUrl" autocomplete="off" spellcheck="false" placeholder="https://yourname.github.io/void-app/">
           </div>
-          <div><button type="button" class="btn" id="phoneQrBtn">Show setup code</button></div>
+          <div id="phoneQrRow"><button type="button" class="btn" id="phoneQrBtn">Show setup code</button></div>
           <div id="phoneQr" hidden style="background:#fff;padding:14px;border-radius:10px;width:max-content;max-width:100%"></div>
           <span class="small" id="phoneMsg">The code carries your keys (Finnhub, Alpha Vantage, GitHub token and Alpaca), so the phone needs no typing; the Anthropic key stays here. Scan it with the iPhone camera and open the link, then in Safari tap Share → Add to Home Screen. Only scan it with your own phone and don't screenshot it: it hides itself after two minutes.</span>
         </div>
@@ -1965,14 +1970,24 @@ $("homeTipCopy").addEventListener("click", async () => {
     document.body.appendChild(t); t.select(); t.setSelectionRange(0, link.length); document.execCommand("copy"); t.remove(); }
   $("homeTipMsg").textContent = "Copied. Now tap Share, then Add to Home Screen.";
 });
-$("phonePasteBtn").addEventListener("click", async () => {
-  const m = /#setup=([A-Za-z0-9_-]+)/.exec($("phonePasteIn").value.trim()), d = m && readSetupCode(m[1]);
-  if (!d){ $("phonePasteMsg").textContent = "That isn't a Void setup link. In Safari, open Void and tap Copy setup link, then paste it here."; return; }
-  applySetup(d); $("phonePasteIn").value = "";
+// The setup link pasted into the Home Screen app: on its first-time screen, or later in Settings to bring new keys
+async function usePastedLink(input, msg){
+  const m = /#setup=([A-Za-z0-9_-]+)/.exec($(input).value.trim()), d = m && readSetupCode(m[1]);
+  if (!d){ $(msg).textContent = "That isn't a Void setup link. In Safari, open Void and tap Copy setup link, then paste it here."; return; }
+  applySetup(d); $(input).value = "";
   // the link holds the keys: don't leave it on the clipboard
   try{ await Promise.race([navigator.clipboard.writeText(""), new Promise(r => setTimeout(r, 500))]); }catch{}
   location.reload();
-});
+}
+$("phonePasteBtn").addEventListener("click", () => usePastedLink("phonePasteIn", "phonePasteMsg"));
+$("phoneUpdBtn").addEventListener("click", () => usePastedLink("phoneUpdIn", "phoneUpdMsg"));
+$("phoneUpdIn").addEventListener("keydown", e => { if (e.key === "Enter"){ e.preventDefault(); $("phoneUpdBtn").click(); } });   // not the Settings form's Save
+// On the phone, the iPhone section updates this phone instead of showing a setup code
+if (ON_WEB){
+  for (const id of ["phoneUrlRow", "phoneQrRow", "phoneQr", "phoneMsg"]) $(id).hidden = true;
+  if (IS_STANDALONE){ $("phoneUpdate").hidden = false; $("phoneSub").textContent = "· this Home Screen app"; }
+  else { $("phoneSub").textContent = "· to bring new keys from your PC, scan the setup code from the PC's Settings again"; }
+}
 
 // ---------- move data between copies of Void ----------
 function exportData(){
