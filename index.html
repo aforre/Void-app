@@ -373,7 +373,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (4) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (5) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -1051,6 +1051,7 @@ function renderClaude(){
   }
   $("cModels").innerHTML = rows.join("");
   $("cWhich").textContent = `${H[horizon].label} calls vs the S&P 500`;
+  if (noCallsReason()) try{ renderRace(); renderAllSum(); }catch{}
   const any = calls.some(x => x.src==="claude");
   $("cMeta").textContent = any ? `${costText()}` + (claudeStatus ? " " + claudeStatus : "") + (cloudMode ? " " + cloudStatus : "")
     : cloudMode ? (cloudStatus || "Loading the cloud tracker…") : claudeStatus || (aKey ? "Claude will make a call once prices load." : "Add an Anthropic API key in Settings and Claude will make a daily call on every stock in your watchlist.");
@@ -1237,6 +1238,13 @@ function renderPf(){
     `<div><span><b class="${h.side==="buy"?"up":"down"}">${h.side.toUpperCase()}</b> ${h.qty} ${h.s} @ ${fmt(h.px)}</span><span>${new Date(h.t).toLocaleString([], {month:"short",day:"numeric",hour:"2-digit",minute:"2-digit"})}</span></div>`).join("")
     : `<div>No orders yet.</div>`;
 }
+// Why there are no Claude calls to show (null when there are some, or while they're loading)
+function noCallsReason(){
+  if (calls.some(c => c.src === "claude")) return null;
+  if (!cloudMode) return "Not connected to the cloud tracker, so there are no calls to count: add the repository and your GitHub token in Settings → Cloud tracker.";
+  if (cloudState) return null;
+  return cloudStatus ? `No calls loaded: ${cloudStatus}` : null;
+}
 // ---------- all accounts: the paper race's models plus your own paper account, added up ----------
 function renderAllSum(){
   if (!$("allSum") || pfNow == null) return;
@@ -1248,7 +1256,8 @@ function renderAllSum(){
   $("aStart").textContent = usd(start);
   $("aList").innerHTML = accts.map(x => { const c = (x.v / x.start - 1) * 100;
     return `<span class="acct"><span><i class="key" style="background:var(${x.color})"></i>${x.label}</span><span class="num">${usd(x.v)}</span><span class="num ${cls(c)}">${sgn(c, "%")}</span></span>`; }).join("")
-    + `<span class="small" style="width:100%">The paper race's three models (style: ${esc(raceNow?.style || "All calls")}, after trading costs) plus your own paper account, each started with ${usd(RACE_START)}.</span>`;
+    + (noCallsReason() ? `<span class="small down" style="width:100%">${esc(noCallsReason())}</span>`
+      : `<span class="small" style="width:100%">The paper race's three models (style: ${esc(raceNow?.style || "All calls")}, after trading costs) plus your own paper account, each started with ${usd(RACE_START)}.</span>`);
 }
 function esc(s){ return String(s).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 
@@ -1656,7 +1665,7 @@ function renderRaceInto(ids, list, isBacktest){
   }).join("");
   const unit = R.style.h === "week" ? "week" : "trading day";
   $(ids.when).textContent = isBacktest ? (R.dates.length ? `${R.dates.length} replayed ${unit}s, ${shortDate(R.dates[0])} to ${shortDate(R.dates[R.dates.length - 1])}` : "")
-    : R.dates.length ? `${R.dates.length} ${unit}${R.dates.length > 1 ? "s" : ""} since ${shortDate(R.dates[0])}${R.pending ? " · latest still open" : ""}` : "Starts with the first calls";
+    : R.dates.length ? `${R.dates.length} ${unit}${R.dates.length > 1 ? "s" : ""} since ${shortDate(R.dates[0])}${R.pending ? " · latest still open" : ""}` : (noCallsReason() || "Starts with the first calls");
   // all styles at a glance, after costs
   const rows = STYLES.map(s => { const r = raceFor(list, s.key); return `<tr${s.key === raceStyle ? ' class="sel"' : ""}><td>${s.label}</td>${shown.map(m => { const x = r.runs[m.key]; if (!x.points.length) return `<td class="num small">—</td>`; const c = (x.v / RACE_START - 1) * 100; return `<td class="num"><span class="${cls(c)}">${sgn(c,"%")}</span></td>`; }).join("")}<td class="num">${r.dates.length ? sgn((r.lines.spy[r.lines.spy.length - 1] / RACE_START - 1) * 100, "%") : "—"}</td></tr>`; }).join("");
   $(ids.table).innerHTML = `<table class="race-tbl"><thead><tr><th>After costs</th>${shown.map(m => `<th>${m.label}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>`;
