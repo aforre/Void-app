@@ -373,7 +373,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 10, 2026 (10) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 11, 2026 (1) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -567,6 +567,17 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <div class="small" id="raceAbout" style="margin-top:10px"></div>
           <div class="small" id="raceMarket" style="margin-top:4px"></div>
           <div class="small" style="margin-top:6px">Approximate paper trading: costs are an estimate you can change, money is fully reinvested, and taxes or margin rules are ignored. The S&amp;P 500 line holds the index over the same periods.</div>
+        </section>
+
+        <section class="panel race" id="testPanel" hidden>
+          <div class="rec-head">
+            <span class="label">40-day test</span>
+            <span class="small" id="testWhen"></span>
+          </div>
+          <div class="race-sum" id="testSum"></div>
+          <div class="small" id="testVs" style="margin-top:10px"></div>
+          <div class="tbl-wrap" id="testTable"></div>
+          <div class="small" id="testAbout" style="margin-top:10px"></div>
         </section>
 
         <section class="panel race" id="alpacaPanel" hidden>
@@ -803,6 +814,14 @@ function saveCalls(){ if (cloudMode) return; if (calls.length > 3000) calls = ca
 function recordSnap(s, price, ms){
   if (!price) return; (snaps[s] || (snaps[s] = {}))[nyDate(ms)] = price;
 }
+// Splits that took effect after `from` and up to `to` (from the cloud tracker): a price from `from` divided by this is
+// comparable with a price from `to`, so a 4-for-1 split isn't graded as a 75% fall
+function splitF(s, from, to){ let f = 1; for (const sp of cloudState?.splits?.[s] || []) if (sp.date > from && sp.date <= to) f *= sp.ratio; return f; }
+// The latest known price: the live quote, else the latest close
+function latestPx(s){
+  if (Q[s]?.c) return Q[s].c;
+  const m = closes[s]?.series || {}, ds = Object.keys(m).sort(); return ds.length ? m[ds[ds.length - 1]] : null;
+}
 // First known price on or after `date`, from daily closes, then from prices this app has seen
 function priceOn(s, date){
   const m = {...(snaps[s]||{}), ...(closes[s]?.series||{})};
@@ -817,9 +836,10 @@ function grade(c, h){
   const {days, band} = H[h], today = nyDate(Date.now());
   let start = c.date; while (isWeekend(start)) start = addDays(start, 1);   // e.g. analyst ratings dated on a weekend
   let end = addDays(start, days); while (isWeekend(end)) end = addDays(end, 1);
-  const p0 = c.px ? {px:c.px, date:c.date} : priceOn(c.s, c.date);
+  const p0r = c.px ? {px:c.px, date:c.date} : priceOn(c.s, c.date);
   const b0 = c.spx ? {px:c.spx, date:c.date} : priceOn(BENCH, c.date);
-  if (!p0) return {state:"nodata"};
+  if (!p0r) return {state:"nodata"};
+  const p0 = {...p0r, px: p0r.px / splitF(c.s, c.date, end)};
   const done = end < today || (end === today && nyMinutes() >= 16*60 + 15);
   const p1 = done ? priceOn(c.s, end) : (Q[c.s]?.c ? {px:Q[c.s].c} : null);
   const b1 = done ? priceOn(BENCH, end) : (Q[BENCH]?.c ? {px:Q[BENCH].c} : null);
@@ -1321,10 +1341,17 @@ function runPortfolio(list, model, style, universe, at){
     dates = keep;
   }
   // a position's return from its call to the next call time; the last one runs to the close it is graded on
+  // The last positions are valued at the latest price, so a model that stops calling (an outage at the end) doesn't
+  // freeze at its last grade; a retired model's last positions were closed at the close they were graded on.
+  const retired = !!MODELS.find(m => m.key === model)?.retired;
   const hold = (x, next) => {
-    if (!next) return {ret: x.g.ret, bret: x.g.bret, pending: x.g.state === "pending"};
+    if (!next){
+      if (retired || x.g.state === "pending" || !ledger) return {ret: x.g.ret, bret: x.g.bret, pending: x.g.state === "pending"};
+      const p1 = latestPx(x.c.s), b1 = latestPx(BENCH), to = nyDate(Date.now());
+      return {ret: p1 ? (p1 * splitF(x.c.s, x.c.date, to) / x.c.px - 1) * 100 : x.g.ret, bret: b1 && x.c.spx ? (b1 / x.c.spx - 1) * 100 : x.g.bret, pending: false};
+    }
     const e = at.get(next), p1 = e?.px.get(x.c.s) ?? priceOn(x.c.s, next)?.px, b1 = e?.spx ?? priceOn(BENCH, next)?.px;
-    return {ret: p1 ? (p1 / x.c.px - 1) * 100 : x.g.ret, bret: b1 && x.c.spx ? (b1 / x.c.spx - 1) * 100 : x.g.bret, pending: false};
+    return {ret: p1 ? (p1 * splitF(x.c.s, x.c.date, next) / x.c.px - 1) * 100 : x.g.ret, bret: b1 && x.c.spx ? (b1 / x.c.spx - 1) * 100 : x.g.bret, pending: false};
   };
   let v = RACE_START, vg = RACE_START, prev = new Map(), costPaid = 0;
   const st = {days:0, up:0, best:null, worst:null, trades:0, cash:0};
@@ -1356,13 +1383,17 @@ function adjCloses(s){
   if (!sp?.length) return ser;
   const o = {}; for (const d in ser){ let f = 1; for (const x of sp) if (d < x.date) f *= x.ratio; o[d] = ser[d] / f; } return o;
 }
+// From Dec 11, 2026 the tracker records the formula's calls each day before the outcome (cloudState.ruleCalls, frozen
+// rules: last 250 trading days, at least 120); those are used as recorded. Earlier days are rebuilt from price history.
 function ruleCalls(list){
+  const rec = (cloudState?.ruleCalls || []).map(c => ({...c, src:"claude"})), recDates = new Set(rec.map(c => c.date));
   const at = new Map();
   for (const c of list) if (c.src === "claude" && !c.kind && !c.bt && !isPractice(c) && callH(c) === "day" && c.px && c.spx){
     if (!at.has(c.date)) at.set(c.date, new Map()); if (!at.get(c.date).has(c.s)) at.get(c.date).set(c.s, c);
   }
   const b = adjCloses(BENCH), out = [], cache = {};
   for (const [d, m] of at) for (const [s, c] of m){
+    if (recDates.has(d)) continue;
     const a = cache[s] ??= adjCloses(s), ds = Object.keys(a).filter(x => x < d && x in b).sort();
     if (ds.length < 30) continue;
     let buy = 0, hold = 0, sell = 0;
@@ -1370,7 +1401,7 @@ function ruleCalls(list){
     const n = buy + hold + sell, top = Math.max(buy, hold, sell);
     out.push({src:"claude", m:"rule", s, date:d, h:"day", sig: top === buy ? "Buy" : top === sell ? "Sell" : "Hold", conf: Math.round(top / n * 100), px:c.px, spx:c.spx});
   }
-  return out;
+  return [...out, ...rec];
 }
 function raceFor(list, styleKey, withRule){
   const style = STYLES.find(s => s.key === styleKey) || STYLES[0];
@@ -1630,7 +1661,40 @@ function renderAlpaca(){
   const L = accounts[0].limits || {};
   $("alpLimits").textContent = `Paper money only. Hard limits per account: at most ${Math.round((L.maxPosition || .15) * 100)}% in one stock, no leverage, no new trades after a ${Math.round((L.dailyLoss || .04) * 100)}% daily drop, and everything sold and paused after a ${Math.round((L.maxDrawdown || .15) * 100)}% fall from the start. Orders go in during the early afternoon New York time, right after the calls. Shorts are whole shares only, so small accounts can't short every stock at its full size.`;
 }
+// The 40-day test (tracker/shadow.mjs): simulated $2,500 accounts for Opus, Fable and the free formula, all under the
+// real-money account's rules, valued at each close. Opus against the formula is the main comparison.
+function renderTest(){
+  const T = cloudState?.test, P = $("testPanel");
+  if (!P) return;
+  if (!T?.arms || !Object.keys(T.arms).length){ P.hidden = true; return; }
+  P.hidden = false;
+  const cols = [["opus", "Opus 5.5", "--up"], ["fable", "Fable 5.1", "--accent2"], ["rule", "Free formula", "--blue"]].filter(([k]) => T.arms[k]);
+  const days = [...new Set(cols.flatMap(([k]) => Object.keys(T.arms[k].acct?.history || {})))].filter(d => d >= T.start).sort();
+  const val = (k, d) => T.arms[k].acct?.history?.[d];
+  const now = k => { const a = T.arms[k].acct; return a?.account?.equity ?? (days.length ? val(k, days[days.length - 1]) : T.capital); };
+  const spy0 = T.spyStart, spyNow = days.length ? T.spy?.[days[days.length - 1]] : null;
+  const fall = k => { let peak = T.capital, worst = 0; for (const d of days){ const v = val(k, d); if (v == null) continue; peak = Math.max(peak, v); worst = Math.min(worst, (v / peak - 1) * 100); } return worst; };
+  const upDays = k => { let prev = T.capital, up = 0, n = 0; for (const d of days){ const v = val(k, d); if (v == null) continue; n++; if (v > prev) up++; prev = v; } return {up, n}; };
+  const tiles = cols.map(([k, label, color]) => {
+    const v = now(k), chg = (v / T.capital - 1) * 100, u = upDays(k), a = T.arms[k];
+    const paused = a.acct?.paused ? " · stopped (fell 10%)" : "";
+    return `<div class="race-tile"><span class="label"><i class="key" style="background:var(${color})"></i>${label}</span><span class="num ${cls(chg)}">${usd(v)}</span><span class="small"><span class="${cls(chg)}">${sgn(chg,"%")}</span> · ${u.n ? `${u.up} of ${u.n} days up · ` : ""}biggest fall ${fall(k).toFixed(1)}% · ${(a.fills || []).length} trades${paused}</span></div>`;
+  });
+  if (spy0 && spyNow){ const c = (spyNow / spy0 - 1) * 100; tiles.push(`<div class="race-tile"><span class="label"><i class="key" style="background:var(--muted)"></i>S&amp;P 500</span><span class="num ${cls(c)}">${sgn(c,"%")}</span><span class="small">Held from the first trades</span></div>`); }
+  $("testSum").innerHTML = tiles.join("");
+  $("testWhen").textContent = `Day ${days.length} of ${T.sessions} · started ${shortDate(T.start)}`;
+  if (T.arms.opus && T.arms.rule){
+    const diff = now("opus") - now("rule");
+    let beat = 0, n = 0, po = T.capital, pr = T.capital;
+    for (const d of days){ const o = val("opus", d), r = val("rule", d); if (o == null || r == null) continue; n++; if (o / po - r / pr > 0) beat++; po = o; pr = r; }
+    $("testVs").innerHTML = `<b>Opus against the free formula: <span class="${cls(diff)}">${diff >= 0 ? "+" : "-"}${usd(Math.abs(diff))}</span></b>${n ? ` · Opus did better on ${beat} of ${n} days` : ""}. The main comparison: does the model earn more than a formula that costs nothing?`;
+  }
+  const rows = days.slice().reverse().map(d => `<tr><td>${shortDate(d)}</td>${cols.map(([k]) => { const v = val(k, d); return `<td class="num">${v == null ? "—" : `<span class="${cls(v - T.capital)}">${usd(v)}</span>`}</td>`; }).join("")}<td class="num">${spy0 && T.spy?.[d] ? sgn((T.spy[d] / spy0 - 1) * 100, "%") : "—"}</td></tr>`).join("");
+  $("testTable").innerHTML = days.length ? `<table class="race-tbl"><thead><tr><th>Close</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>` : "";
+  $("testAbout").textContent = `Each starts with a simulated $${T.capital.toLocaleString("en-US")} and trades exactly like the real-money account: sized by confidence, at most 35% in one stock and 100% in total, shorts only where Alpaca allows them, the Bitcoin rule, no new positions after a 3% daily drop, everything sold after a 10% fall. Trades use the price right after the calls, ${(T.slippage * 100).toFixed(2)}% worse each time; a day without calls keeps what it holds. The rules stay fixed for all ${T.sessions} trading days; nothing is tuned along the way. API costs are not included.`;
+}
 function renderRace(){
+  try{ renderTest(); }catch(e){ console.error(e); }
   renderAlpaca();
   try{ renderAlpView(); }catch(e){ console.error(e); }
   try{ renderCongress(); }catch(e){ console.error(e); }
@@ -1751,7 +1815,7 @@ function renderRaceInto(ids, list, isBacktest){
   // all styles at a glance, after costs
   const rows = STYLES.map(s => { const r = raceFor(list, s.key, rc); return `<tr${s.key === raceStyle ? ' class="sel"' : ""}><td>${s.label}</td>${cols.map(m => { const x = r.runs[m.key]; if (!x || !x.points.length) return `<td class="num small">—</td>`; const c = (x.v / RACE_START - 1) * 100; return `<td class="num"><span class="${cls(c)}">${sgn(c,"%")}</span></td>`; }).join("")}<td class="num">${r.dates.length ? sgn((r.lines.spy[r.lines.spy.length - 1] / RACE_START - 1) * 100, "%") : "—"}</td></tr>`; }).join("");
   $(ids.table).innerHTML = `<table class="race-tbl"><thead><tr><th>After costs</th>${cols.map(m => `<th>${mName(m)}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>`;
-  $(ids.about).textContent = `${R.style.about} Costs: ${raceCost}% per round trip, charged only on positions that change. Each model starts with $100,000 of paper money.${rc ? " Free formula: no AI; each day it calls, for every stock, whichever outcome happened most often in its price history (the base rate the models are shown), with that share as its confidence, traded at the same prices and with the same rules. If the models can't beat it, they add nothing beyond the numbers they're given." : ""}`;
+  $(ids.about).textContent = `${R.style.about} Costs: ${raceCost}% per round trip, charged only on positions that change. Each model starts with $100,000 of paper money.${rc ? " Free formula: no AI; each day it calls, for every stock, whichever outcome happened most often in its price history (the base rate the models are shown), with that share as its confidence, traded at the same prices and with the same rules. If the models can't beat it, they add nothing beyond the numbers they're given. From Dec 11 its calls are recorded by the tracker each afternoon before the outcome; earlier ones are rebuilt from price history, so they can shift a little when older prices are added." : ""}`;
   const mk = MODELS.map(m => {
     const xs = list.filter(c => c.src==="claude" && c.kind==="market" && !isPractice(c) && modelOf(c)===m.key).map(c => ({c, g: grade(c, "day")}));
     const gr = xs.filter(x => x.g.state === "graded"), last = xs[xs.length - 1];
