@@ -374,7 +374,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 13, 2026 (2) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 13, 2026 (3) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -1695,7 +1695,7 @@ function renderTest(){
   if (!P) return;
   if (!T?.arms || !Object.keys(T.arms).length){ P.hidden = true; return; }
   P.hidden = false;
-  const cols = [["opus", "Opus 5.5", "--up"], ["fable", "Fable 5.1", "--accent2"], ["rule", "Free formula", "--blue"]].filter(([k]) => T.arms[k]);
+  const cols = [["opus", "Opus 5.5", "--up"], ["fable", "Fable 5.1", "--accent2"], ["rule", "Free formula", "--blue"], ["switch", "Trend switch", "--amber"], ["slide", "Trend mix", "--accent"]].filter(([k]) => T.arms[k]);
   const days = [...new Set(cols.flatMap(([k]) => Object.keys(T.arms[k].acct?.history || {})))].filter(d => d >= T.start).sort();
   const val = (k, d) => T.arms[k].acct?.history?.[d];
   const now = k => { const a = T.arms[k].acct; return a?.account?.equity ?? (days.length ? val(k, days[days.length - 1]) : T.capital); };
@@ -1705,7 +1705,9 @@ function renderTest(){
   const tiles = cols.map(([k, label, color]) => {
     const v = now(k), chg = (v / T.capital - 1) * 100, u = upDays(k), a = T.arms[k];
     const paused = a.acct?.paused ? " · stopped (fell 10%)" : "";
-    return `<div class="race-tile"><span class="label"><i class="key" style="background:var(${color})"></i>${label}</span><span class="num ${cls(chg)}">${usd(v)}</span><span class="small"><span class="${cls(chg)}">${sgn(chg,"%")}</span> · ${u.n ? `${u.up} of ${u.n} days up · ` : ""}biggest fall ${fall(k).toFixed(1)}% · ${(a.fills || []).length} trades${paused}</span></div>`;
+    const mx = a.mix ? Object.entries(a.mix).sort().pop()?.[1] : null;
+    const mixTxt = mx && mx.watchlist != null ? ` · today ${mx.watchlist}% watchlist, ${mx.opus}% Opus (watchlist ${mx.gap >= 0 ? "+" : ""}${mx.gap}% vs its 30-day average)` : "";
+    return `<div class="race-tile"><span class="label"><i class="key" style="background:var(${color})"></i>${label}</span><span class="num ${cls(chg)}">${usd(v)}</span><span class="small"><span class="${cls(chg)}">${sgn(chg,"%")}</span> · ${u.n ? `${u.up} of ${u.n} days up · ` : ""}biggest fall ${fall(k).toFixed(1)}% · ${(a.fills || []).length} trades${paused}${mixTxt}</span></div>`;
   });
   if (spy0 && spyNow){ const c = (spyNow / spy0 - 1) * 100; tiles.push(`<div class="race-tile"><span class="label"><i class="key" style="background:var(--muted)"></i>S&amp;P 500</span><span class="num ${cls(c)}">${sgn(c,"%")}</span><span class="small">Held from the first trades</span></div>`); }
   $("testSum").innerHTML = tiles.join("");
@@ -1718,7 +1720,7 @@ function renderTest(){
   }
   const rows = days.slice().reverse().map(d => `<tr><td>${shortDate(d)}</td>${cols.map(([k]) => { const v = val(k, d); return `<td class="num">${v == null ? "—" : `<span class="${cls(v - T.capital)}">${usd(v)}</span>`}</td>`; }).join("")}<td class="num">${spy0 && T.spy?.[d] ? sgn((T.spy[d] / spy0 - 1) * 100, "%") : "—"}</td></tr>`).join("");
   $("testTable").innerHTML = days.length ? `<table class="race-tbl"><thead><tr><th>Close</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>` : "";
-  $("testAbout").textContent = `Each starts with a simulated $${T.capital.toLocaleString("en-US")} and trades exactly like the real-money account: sized by confidence, at most 35% in one stock and 100% in total, shorts only where Alpaca allows them, the Bitcoin rule, no new positions after a 3% daily drop, everything sold after a 10% fall. Trades use the price right after the calls, ${(T.slippage * 100).toFixed(2)}% worse each time; a day without calls keeps what it holds. The rules stay fixed for all ${T.sessions} trading days; nothing is tuned along the way. API costs are not included.`;
+  $("testAbout").textContent = `Each starts with a simulated $${T.capital.toLocaleString("en-US")} and trades exactly like the real-money account: sized by confidence, at most 35% in one stock and 100% in total, shorts only where Alpaca allows them, the Bitcoin rule, no new positions after a 3% daily drop, everything sold after a 10% fall. Trades use the price right after the calls, ${(T.slippage * 100).toFixed(2)}% worse each time; a day without calls keeps what it holds. The rules stay fixed for all ${T.sessions} trading days; nothing is tuned along the way. API costs are not included.${T.arms.switch ? " Trend switch and Trend mix: each day a mix of the whole watchlist bought in equal amounts and Opus's book, set by where the watchlist stands against its 30-day average. The switch is all watchlist above the average and all Opus below; the mix is 50/50 at the average, sliding to all of one side at 5% above or below. Added before the first day, fixed like the rest." : ""}`;
 }
 // The full record: the backtested months (data/record.json, built by tracker/record.mjs) followed by the live race from
 // Nov 5, 2026, as one line for Opus 5.5, the free formula and the S&P 500, all sized by confidence with the race's limits.
