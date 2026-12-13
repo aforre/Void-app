@@ -250,6 +250,7 @@ header .status{justify-self:end}
 .alp-head .key{display:inline-block;width:18px;height:3px;border-radius:2px}
 .race-tile .key{display:inline-block;width:18px;height:3px;border-radius:2px;margin-right:6px;vertical-align:3px}
 #raceChart{width:100%;height:180px;display:block;margin-top:14px}
+#recordChart{width:100%;height:220px;display:block;margin-top:14px}
 #cgChart{width:100%;height:200px;display:block;margin-top:14px}
 .cg-sum{grid-template-columns:repeat(4,minmax(0,1fr))}
 @media (max-width:820px){.cg-sum{grid-template-columns:repeat(2,minmax(0,1fr))}}
@@ -373,7 +374,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 13, 2026 (1) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 13, 2026 (2) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -567,6 +568,17 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <div class="small" id="raceAbout" style="margin-top:10px"></div>
           <div class="small" id="raceMarket" style="margin-top:4px"></div>
           <div class="small" style="margin-top:6px">Approximate paper trading: costs are an estimate you can change, money is fully reinvested, and taxes or margin rules are ignored. The S&amp;P 500 line holds the index over the same periods.</div>
+        </section>
+
+        <section class="panel race" id="recordPanel" hidden>
+          <div class="rec-head">
+            <span class="label">Full record</span>
+            <span class="small" id="recordWhen"></span>
+          </div>
+          <div class="race-sum" id="recordSum"></div>
+          <canvas id="recordChart" aria-label="Full record: Opus, the free formula and the S&amp;P 500 over every tested month"></canvas>
+          <div class="tbl-wrap" id="recordTable"></div>
+          <div class="small" id="recordAbout" style="margin-top:10px"></div>
         </section>
 
         <section class="panel race" id="testPanel" hidden>
@@ -775,6 +787,7 @@ let horizon = store.get("horizon", "month");
 let avKey = store.get("avkey", ""), aKey = store.get("akey", "");
 const cloudRepo = store.get("cloudRepo", ""), cloudToken = store.get("cloudToken", "");
 const cloudMode = !!(cloudRepo && cloudToken);
+let recData = null;
 let cloudState = null, cloudStatus = "", btData = null, cgData = null, cgRange = store.get("cgRange", "all");
 const BENCH = "SPY";                         // S&P 500 ETF used as the benchmark
 const H = { day:{days:1, band:0.5, label:"1 day"}, week:{days:7, band:1, label:"1 week"}, month:{days:30, band:2, label:"1 month"} };
@@ -1407,8 +1420,9 @@ function ruleCalls(list){
   const b = adjCloses(BENCH), out = [], cache = {};
   for (const [d, m] of at) for (const [s, c] of m){
     if (recDates.has(d)) continue;
-    const a = cache[s] ??= adjCloses(s), ds = Object.keys(a).filter(x => x < d && x in b).sort();
-    if (ds.length < 30) continue;
+    // the frozen rules (tracker/shadow.mjs, version 1): the last 250 trading days before the call, at least 120
+    const a = cache[s] ??= adjCloses(s), ds = Object.keys(a).filter(x => x < d && x in b).sort().slice(-251);
+    if (ds.length - 1 < 120) continue;
     let buy = 0, hold = 0, sell = 0;
     for (let i = 0; i + 1 < ds.length; i++){ const ex = (a[ds[i + 1]] / a[ds[i]] - b[ds[i + 1]] / b[ds[i]]) * 100; if (ex > 0.5) buy++; else if (ex < -0.5) sell++; else hold++; }
     const n = buy + hold + sell, top = Math.max(buy, hold, sell);
@@ -1706,12 +1720,81 @@ function renderTest(){
   $("testTable").innerHTML = days.length ? `<table class="race-tbl"><thead><tr><th>Close</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>` : "";
   $("testAbout").textContent = `Each starts with a simulated $${T.capital.toLocaleString("en-US")} and trades exactly like the real-money account: sized by confidence, at most 35% in one stock and 100% in total, shorts only where Alpaca allows them, the Bitcoin rule, no new positions after a 3% daily drop, everything sold after a 10% fall. Trades use the price right after the calls, ${(T.slippage * 100).toFixed(2)}% worse each time; a day without calls keeps what it holds. The rules stay fixed for all ${T.sessions} trading days; nothing is tuned along the way. API costs are not included.`;
 }
+// The full record: the backtested months (data/record.json, built by tracker/record.mjs) followed by the live race from
+// Nov 5, 2026, as one line for Opus 5.5, the free formula and the S&P 500, all sized by confidence with the race's limits.
+function recordSeries(){
+  const R0 = recData; if (!R0?.days?.length) return null;
+  const days = R0.days.map(x => ({d: x.d, opus: x.opus, rule: x.rule, spy: x.spy, seg: x.seg}));
+  const segs = R0.segments.map(s => ({...s}));
+  const last = days[days.length - 1];
+  // live: the race's "By confidence" style, chained on from the last backtest value
+  setRaceNoShort(false);
+  const L = raceFor(calls, "wconf", ruleCalls(calls));
+  const liveDates = L.dates.filter(d => d > last.d || d === last.d);
+  if (L.dates.length){
+    const f = {opus: last.opus / RACE_START, rule: last.rule / RACE_START, spy: last.spy / RACE_START};
+    const i0 = L.dates.indexOf(liveDates[0]);
+    const base = {opus: L.lines.opus[i0], rule: L.lines.rule?.[i0] ?? RACE_START, spy: L.lines.spy[i0]};
+    for (let i = i0; i < L.dates.length; i++){
+      const at = k => (L.lines[k]?.[i + 1] ?? base[k]) / base[k] * f[k] * RACE_START;
+      days.push({d: L.dates[i], opus: at("opus"), rule: at("rule"), spy: at("spy"), seg: "live"});
+    }
+    const lv = days[days.length - 1], pc = k => +((lv[k] / last[k] - 1) * 100).toFixed(2);
+    segs.push({key: "live", label: "Live", kind: "live", from: L.dates[i0], to: lv.d, days: L.dates.length - i0, opus: pc("opus"), rule: pc("rule"), spy: pc("spy")});
+  }
+  return {days, segs, start: R0.start};
+}
+function renderRecord(){
+  const P = $("recordPanel"); if (!P) return;
+  const S = recordSeries(); if (!S){ P.hidden = true; return; }
+  P.hidden = false;
+  const first = S.days[0], lv = S.days[S.days.length - 1];
+  $("recordWhen").textContent = `${shortDate(first.d)} to ${shortDate(lv.d)} · ${S.days.length - 1} trading days`;
+  const cols = [["opus", "Opus 5.5", "--up"], ["rule", "Free formula", "--blue"], ["spy", "S&P 500", "--muted"]];
+  $("recordSum").innerHTML = cols.map(([k, label, color]) => { const chg = (lv[k] / S.start - 1) * 100;
+    return `<div class="race-tile"><span class="label"><i class="key" style="background:var(${color})"></i>${label}</span><span class="num ${cls(chg)}">${usd(lv[k])}</span><span class="small"><span class="${cls(chg)}">${sgn(chg,"%")}</span> since ${shortDate(first.d)}</span></div>`; }).join("");
+  const rows = S.segs.map(s => `<tr><td>${esc(s.label)}${s.kind === "backtest" ? ' <span class="small">(backtest)</span>' : ""}</td><td class="small">${shortDate(s.from)} – ${shortDate(s.to)}</td>${cols.map(([k]) => `<td class="num"><span class="${cls(s[k])}">${sgn(s[k], "%")}</span></td>`).join("")}</tr>`).join("");
+  $("recordTable").innerHTML = `<table class="race-tbl"><thead><tr><th>Period</th><th>Dates</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
+  $("recordAbout").textContent = `One continuous line through every month Void has been tested on: the backtests (the models replaying past days with only the data of each day, without web search) and then the live calls. Everyone is sized by confidence: calls at 45% or more, the most confident gets 35% of the money and the others less, never more than 100%, no shorts on stocks Alpaca won't lend, 0.05% per round trip. Backtests trade at each day's close; live calls at the afternoon call price. Fable is left out because the backtests didn't all include it. Months before July can't be tested fairly: the models already know what happened then. This is a simulation, not real trading; the Bitcoin rule and stops aren't applied.`;
+  drawRecord(S, "recordChart");
+}
+function drawRecord(S, chartId){
+  const cv = $(chartId), dpr = window.devicePixelRatio || 1, W = cv.clientWidth, Hh = cv.clientHeight;
+  if (cv.width !== W*dpr || cv.height !== Hh*dpr){ cv.width = W*dpr; cv.height = Hh*dpr; }
+  const g = cv.getContext("2d"); g.setTransform(dpr,0,0,dpr,0,0); g.clearRect(0,0,W,Hh);
+  const css = getComputedStyle(document.documentElement), col = v => css.getPropertyValue(v).trim();
+  g.font = `11px ${col("--mono")}`;
+  const n = S.days.length - 1, keys = [["spy","--muted"], ["rule","--blue"], ["opus","--up"]];
+  const all = S.days.flatMap(x => keys.map(([k]) => x[k])); let lo = Math.min(...all), hi = Math.max(...all);
+  const pad = (hi - lo) * .1 || 100; lo -= pad; hi += pad;
+  const padR = 76, top = 18, x = i => i / Math.max(1, n) * (W - padR), y = v => top + (1 - (v - lo) / (hi - lo)) * (Hh - top - 16);
+  g.strokeStyle = col("--line"); g.lineWidth = 1; g.fillStyle = col("--muted");
+  for (let i = 0; i <= 3; i++){ const v = lo + (hi - lo) * i / 3, yy = Math.round(y(v)) + .5; g.beginPath(); g.moveTo(0, yy); g.lineTo(W - padR, yy); g.stroke(); g.fillText("$" + Math.round(v).toLocaleString("en-US"), W - padR + 6, yy + 4); }
+  // period boundaries and names
+  let segStart = 0;
+  S.days.forEach((p, i) => {
+    const endOfSeg = i === n || S.days[i + 1].seg !== p.seg;
+    if (!endOfSeg) return;
+    const sg = S.segs.find(s => s.key === S.days[Math.min(segStart + 1, n)].seg) || S.segs.find(s => s.key === p.seg);
+    g.fillStyle = col("--muted"); const label = sg ? sg.label : ""; const mid = (x(segStart) + x(i)) / 2;
+    g.fillText(label, Math.max(2, Math.min(mid - g.measureText(label).width / 2, W - padR - g.measureText(label).width)), 11);
+    if (i < n){ const xx = Math.round(x(i)) + .5; g.setLineDash([3,4]); g.strokeStyle = col("--line"); g.beginPath(); g.moveTo(xx, top - 4); g.lineTo(xx, Hh - 14); g.stroke(); g.setLineDash([]); }
+    segStart = i;
+  });
+  g.setLineDash([4,4]); g.strokeStyle = col("--muted"); g.beginPath(); g.moveTo(0, y(S.start)); g.lineTo(W - padR, y(S.start)); g.stroke(); g.setLineDash([]);
+  for (const [k, c] of keys){
+    g.strokeStyle = col(c); g.lineWidth = k === "spy" ? 1.25 : 2; g.beginPath();
+    S.days.forEach((p, i) => i ? g.lineTo(x(i), y(p[k])) : g.moveTo(x(i), y(p[k]))); g.stroke();
+    g.fillStyle = col(c); g.beginPath(); g.arc(x(n), y(S.days[n][k]), 3, 0, 7); g.fill();
+  }
+}
 function renderRace(){
   try{ renderTest(); }catch(e){ console.error(e); }
   renderAlpaca();
   try{ renderAlpView(); }catch(e){ console.error(e); }
   try{ renderCongress(); }catch(e){ console.error(e); }
   renderRaceInto({sum:"raceSum", when:"raceWhen", market:"raceMarket", chart:"raceChart", ctl:"raceCtl", table:"raceTable", about:"raceAbout"}, calls, false);
+  try{ renderRecord(); }catch(e){ console.error(e); }
   if (btData?.calls?.length && $("btPanel")){
     $("btPanel").hidden = false;
     renderRaceInto({sum:"btSum", when:"btWhen", market:"btMarket", chart:"btChart", ctl:"btCtl", table:"btTable", about:"btAbout"}, btData.calls || [], true);
@@ -1980,6 +2063,7 @@ async function loadCloud(){
     if (!r.ok){ cloudStatus = ghError(r); renderClaude(); return; }
     cloudState = await r.json();
     try{ const b = await gh("data/backtest.json", {raw: true}); if (b.ok) btData = await b.json(); }catch{}
+    try{ const b = await gh("data/record.json", {raw: true}); if (b.ok) recData = await b.json(); }catch{}
     try{ const b = await gh("data/congress.json", {raw: true}); if (b.ok) cgData = await b.json(); }catch{}
     calls = Array.isArray(cloudState.calls) ? cloudState.calls : [];
     for (const sym in cloudState.closes || {}) closes[sym] = cloudState.closes[sym];
