@@ -373,7 +373,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 11, 2026 (1) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 13, 2026 (1) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -1299,12 +1299,21 @@ const STYLES = [
   {key:"conf", label:"Confident only", h:"day",  pick: c => c.sig !== "Hold" && typeof c.conf === "number" && c.conf >= CONF_MIN,
    about:`Like All calls, but only the calls stated at ${CONF_MIN}% confidence or more; cash on days with none. The ${CONF_MIN}% threshold was picked after seeing the backtest, so the live race is its fair test.`},
   {key:"wconf", label:"By confidence", h:"day", pick: c => c.sig !== "Hold" && typeof c.conf === "number" && c.conf >= CONF_MIN, weight: c => Math.max(c.conf - 40, 1),
-   about:`Like Confident only, but the money is split by confidence instead of equally: each call gets points for how far it is above 40% (45% gets 5, 55% gets 15), and each stock gets its share of the points.`},
+   about:`Like Confident only, but the money is split by confidence instead of equally: each call gets points for how far it is above 40% (45% gets 5, 55% gets 15); the most confident call gets the 35% limit and the others less in proportion, the rest stays in cash.`},
   {key:"long", label:"Long only",      h:"day",  pick: c => c.sig === "Buy",
    about:"Only buys the Buy calls and skips the Sells, so it never short-sells (no borrowing fees or margin in real life). Cash on days with no Buys."},
   {key:"week", label:"Weekly",         h:"week", pick: c => c.sig !== "Hold",
    about:"Trades the next-week calls and rebalances once a week instead of daily, holding each position about 7 days, so it changes positions far less often."}
 ];
+// The race follows the Alpaca accounts' limits: at most 35% of the money in one stock, and no shorts on stocks Alpaca
+// won't lend (shortable and easy to borrow; for the live race from the tracker's daily record, UVXY before that).
+const RACE_CAP = 0.35;
+let raceNoShort = new Set(["UVXY"]);
+function setRaceNoShort(isBacktest){
+  if (isBacktest){ const a = btData?.assets || {}; raceNoShort = new Set(Object.keys(a).filter(s => !(a[s].shortable && a[s].etb))); return; }
+  const el = cloudState?.test?.eligible || {}, d = Object.keys(el).sort().pop();
+  raceNoShort = d ? new Set([...(cloudState?.watchlist || []), "UVXY"].filter(s => !el[d].includes(s))) : new Set(["UVXY"]);
+}
 // Trading cost per round trip (buying and later selling), as a percent of the money moved. Charged only on positions that change.
 let raceCost = (() => { const v = Number(store.get("raceCost", 0.05)); return isFinite(v) && v >= 0 ? v : 0.05; })();
 let raceStyle = store.get("raceStyle", "all");
@@ -1360,13 +1369,17 @@ function runPortfolio(list, model, style, universe, at){
     const next = ledger ? dates[i + 1] : null;
     const all = (byDate.get(d) || []).map(x => ledger ? {...x, h: hold(x, next)} : {...x, h: {ret: x.g.ret, bret: x.g.bret, pending: x.g.state === "pending"}});
     const pending = all.some(x => x.h.pending);
-    const xs = all.filter(x => style.pick(x.c));
-    // each stock's share of the money: equal, or by confidence for the "By confidence" style
-    const pts = xs.map(x => style.weight ? style.weight(x.c) : 1), tot = pts.reduce((a, b) => a + b, 0) || 1;
-    const w = new Map(xs.map((x, i) => [x.c.s, (x.c.sig === "Buy" ? 1 : -1) * pts[i] / tot]));
+    // Same limits as the Alpaca accounts: no shorts on stocks Alpaca won't lend, at most 35% in one stock (the rest in cash)
+    const xs = all.filter(x => style.pick(x.c) && !(x.c.sig === "Sell" && raceNoShort.has(x.c.s)));
+    // each stock's share of the money: equal (up to the cap), or by confidence: the most confident call gets the cap and
+    // the others in proportion, never more than 100% in total
+    let ws;
+    if (style.weight){ const pts = xs.map(x => style.weight(x.c)), top = Math.max(...pts, 1); ws = pts.map(p => RACE_CAP * p / top); const sum = ws.reduce((a, b) => a + b, 0); if (sum > 1) ws = ws.map(v => v / sum); }
+    else ws = xs.map(() => Math.min(1 / xs.length, RACE_CAP));
+    const w = new Map(xs.map((x, i) => [x.c.s, (x.c.sig === "Buy" ? 1 : -1) * ws[i]]));
     let moved = 0; for (const s of new Set([...w.keys(), ...prev.keys()])) moved += Math.abs((w.get(s) || 0) - (prev.get(s) || 0));
     const cost = (raceCost / 100) / 2 * moved;   // one-way share of a round trip, on the money that changes hands
-    const r = xs.length ? xs.reduce((a, x, i) => a + (x.c.sig === "Buy" ? x.h.ret : -x.h.ret) * pts[i] / tot, 0) / 100 : 0;
+    const r = xs.length ? xs.reduce((a, x, i) => a + (x.c.sig === "Buy" ? x.h.ret : -x.h.ret) * ws[i], 0) / 100 : 0;
     costPaid += v * cost; v = v * (1 - cost) * (1 + r); vg = vg * (1 + r); prev = w;
     points.push({date:d, v, vg, pending, bret: all[0]?.h.bret});
     if (!pending){ if (xs.length){ st.days++; st.trades += xs.length; if (r > 0) st.up++; st.best = st.best == null ? r*100 : Math.max(st.best, r*100); st.worst = st.worst == null ? r*100 : Math.min(st.worst, r*100); } else st.cash++; }
@@ -1793,6 +1806,7 @@ function renderRaceInto(ids, list, isBacktest){
   // controls: style switch and trading cost
   $(ids.ctl).innerHTML = `<div class="seg race-seg" role="group" aria-label="Portfolio style">${STYLES.map(s => `<button type="button" data-style="${s.key}" class="${s.key === raceStyle ? "on" : ""}">${s.label}</button>`).join("")}</div>
     <label class="small cost-ctl">Trading cost per round trip <input type="number" min="0" max="2" step="0.01" value="${raceCost}" data-cost aria-label="Trading cost per round trip, percent">%</label>`;
+  setRaceNoShort(isBacktest);
   const rc = isBacktest ? null : ruleCalls(list);
   const R = raceFor(list, raceStyle, rc);
   if (!isBacktest){ raceNow = {style: R.style.label, v: Object.fromEntries(MODELS.map(m => [m.key, R.runs[m.key].v]))}; renderAllSum(); }
@@ -1815,7 +1829,7 @@ function renderRaceInto(ids, list, isBacktest){
   // all styles at a glance, after costs
   const rows = STYLES.map(s => { const r = raceFor(list, s.key, rc); return `<tr${s.key === raceStyle ? ' class="sel"' : ""}><td>${s.label}</td>${cols.map(m => { const x = r.runs[m.key]; if (!x || !x.points.length) return `<td class="num small">—</td>`; const c = (x.v / RACE_START - 1) * 100; return `<td class="num"><span class="${cls(c)}">${sgn(c,"%")}</span></td>`; }).join("")}<td class="num">${r.dates.length ? sgn((r.lines.spy[r.lines.spy.length - 1] / RACE_START - 1) * 100, "%") : "—"}</td></tr>`; }).join("");
   $(ids.table).innerHTML = `<table class="race-tbl"><thead><tr><th>After costs</th>${cols.map(m => `<th>${mName(m)}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>`;
-  $(ids.about).textContent = `${R.style.about} Costs: ${raceCost}% per round trip, charged only on positions that change. Each model starts with $100,000 of paper money.${rc ? " Free formula: no AI; each day it calls, for every stock, whichever outcome happened most often in its price history (the base rate the models are shown), with that share as its confidence, traded at the same prices and with the same rules. If the models can't beat it, they add nothing beyond the numbers they're given. From Dec 11 its calls are recorded by the tracker each afternoon before the outcome; earlier ones are rebuilt from price history, so they can shift a little when older prices are added." : ""}`;
+  $(ids.about).textContent = `${R.style.about} Costs: ${raceCost}% per round trip, charged only on positions that change. Each model starts with $100,000 of paper money. Same limits as the Alpaca accounts: at most 35% in one stock (the rest in cash) and no shorts on stocks Alpaca won't lend${raceNoShort.size ? ` (${[...raceNoShort].join(", ")})` : ""}.${rc ? " Free formula: no AI; each day it calls, for every stock, whichever outcome happened most often in its price history (the base rate the models are shown), with that share as its confidence, traded at the same prices and with the same rules. If the models can't beat it, they add nothing beyond the numbers they're given. From Dec 11 its calls are recorded by the tracker each afternoon before the outcome; earlier ones are rebuilt from price history, so they can shift a little when older prices are added." : ""}`;
   const mk = MODELS.map(m => {
     const xs = list.filter(c => c.src==="claude" && c.kind==="market" && !isPractice(c) && modelOf(c)===m.key).map(c => ({c, g: grade(c, "day")}));
     const gr = xs.filter(x => x.g.state === "graded"), last = xs[xs.length - 1];
