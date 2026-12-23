@@ -374,7 +374,7 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
           <input id="setAnthropic" autocomplete="off" spellcheck="false">
         </div>
         <div class="set-actions">
-          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 13, 2026 (3) · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
+          <span class="small">Keys are saved only in this browser. <span id="appVersion">Version Dec 23, 2026 · updates itself from GitHub.</span> <button type="button" class="linkbtn" id="checkUpdate">Check for updates</button> <span id="updateStatus"></span></span>
           <button class="btn" type="button" id="closeSettings">Cancel</button>
           <button class="btn primary" type="submit">Save</button>
         </div>
@@ -540,8 +540,8 @@ tbody tr{cursor:pointer} tbody tr:hover{background:var(--chip)}
             </div>
             <div class="tr-sum">
               <div class="tr-tile"><span class="label">Analysts · this stock</span><span class="num tr-pct" id="trA">—</span><span class="small" id="trAn"></span></div>
-              <div class="tr-tile"><span class="label">Opus 5.5 · this stock</span><span class="num tr-pct" id="trO">—</span><span class="small" id="trOn"></span></div>
-              <div class="tr-tile"><span class="label">Fable 5.1 · this stock</span><span class="num tr-pct" id="trF">—</span><span class="small" id="trFn"></span></div>
+              <div class="tr-tile"><span class="label">Opus 5.6 · this stock</span><span class="num tr-pct" id="trO">—</span><span class="small" id="trOn"></span></div>
+              <div class="tr-tile"><span class="label">Fable 5.2 · this stock</span><span class="num tr-pct" id="trF">—</span><span class="small" id="trFn"></span></div>
               <div class="tr-tile"><span class="label">Opus 5.5 max (retired) · this stock</span><span class="num tr-pct" id="trM">—</span><span class="small" id="trMn"></span></div>
             </div>
             <div class="small" id="trAll" style="margin-top:10px"></div>
@@ -802,8 +802,9 @@ function lastSession(){
 }
 // Which Claude calls belong to which view (calls made before daily calls existed are one-month calls)
 const callH = c => c.h || "month";
-// Two Claude models make calls on identical data; calls from before the comparison are Opus 5.5
-const MODELS = [{key:"opus", label:"Opus 5.5", cls:"claude", color:"--up", tr:"trO", slot:"alpaca"}, {key:"fable", label:"Fable 5.1", cls:"claude fable", color:"--accent2", tr:"trF", slot:"alpaca2"}, {key:"opusmax", label:"Opus 5.5 max", cls:"claude max", color:"--amber", tr:"trM", slot:"alpaca3", retired:"Dec 10"}];
+// Two Claude models make calls on identical data; calls from before the comparison are Opus.
+// Since Dec 23, 2026 these are Opus 5.6 and Fable 5.2; earlier calls under the same keys are Opus 5.5 and Fable 5.1
+const MODELS = [{key:"opus", label:"Opus 5.6", cls:"claude", color:"--up", tr:"trO", slot:"alpaca"}, {key:"fable", label:"Fable 5.2", cls:"claude fable", color:"--accent2", tr:"trF", slot:"alpaca2"}, {key:"opusmax", label:"Opus 5.5 max", cls:"claude max", color:"--amber", tr:"trM", slot:"alpaca3", retired:"Dec 10"}];
 // A retired model made no calls after that date: its history stays in the race and track record, marked as retired,
 // but it isn't shown as a current call or counted in the All accounts box
 const mName = m => m.retired ? `${m.label} (retired ${m.retired})` : m.label;
@@ -1006,7 +1007,7 @@ async function askClaude(){
         type: "object", additionalProperties: false, required: ["symbol","day","week","month","reason"],
         properties: { symbol:{type:"string"}, day:{type:"string", enum:["Buy","Hold","Sell"]}, week:{type:"string", enum:["Buy","Hold","Sell"]}, month:{type:"string", enum:["Buy","Hold","Sell"]}, reason:{type:"string"} } } } } };
     const body = {
-      model: "claude-opus-5-5",
+      model: "claude-opus-5-6",
       max_tokens: 16000,
       fallbacks: "default",
       output_config: { effort: "high" },
@@ -1041,7 +1042,7 @@ async function askClaude(){
       }
       const u = j.usage || {};
       const n = u.server_tool_use?.web_search_requests || 0; searches += n;
-      // Approximate list prices for Claude Opus 5.5: $4 / M input, $20 / M output, $0.20 / M cache reads, $10 per 1,000 searches
+      // Approximate list prices for Claude Opus 5.6: $4 / M input, $20 / M output, $0.20 / M cache reads, $10 per 1,000 searches
       cost += (u.input_tokens||0)*4e-6 + (u.cache_creation_input_tokens||0)*5e-6 + (u.cache_read_input_tokens||0)*0.2e-6 + (u.output_tokens||0)*20e-6 + n*0.01;
       if (j.stop_reason !== "pause_turn") break;
       body.messages.push({ role: "assistant", content: j.content });
@@ -1049,7 +1050,8 @@ async function askClaude(){
     const log = store.get("claudeCost", {}); log[today] = (log[today]||0) + cost; store.set("claudeCost", log);
     lastRun = {cost, searches};
     if (j.stop_reason === "refusal"){ claudeStatus = "Claude declined to make picks this time."; return; }
-    const sub = (j.content || []).find(b => b.type==="tool_use" && b.name==="submit_picks");
+    // A cut-off answer can hold half-written picks: don't use it
+    const sub = ["schema_enforcement_failed", "max_tokens"].includes(j.stop_reason) ? null : (j.content || []).find(b => b.type==="tool_use" && b.name==="submit_picks");
     if (!sub){ throw new Error("no picks submitted"); }
     const picks = sub.input?.picks || [];
     for (const p of picks){
@@ -1695,7 +1697,7 @@ function renderTest(){
   if (!P) return;
   if (!T?.arms || !Object.keys(T.arms).length){ P.hidden = true; return; }
   P.hidden = false;
-  const cols = [["opus", "Opus 5.5", "--up"], ["fable", "Fable 5.1", "--accent2"], ["rule", "Free formula", "--blue"], ["switch", "Trend switch", "--amber"], ["slide", "Trend mix", "--accent"]].filter(([k]) => T.arms[k]);
+  const cols = [["opus", "Opus 5.6", "--up"], ["fable", "Fable 5.2", "--accent2"], ["rule", "Free formula", "--blue"], ["switch", "Trend switch", "--amber"], ["slide", "Trend mix", "--accent"]].filter(([k]) => T.arms[k]);
   const days = [...new Set(cols.flatMap(([k]) => Object.keys(T.arms[k].acct?.history || {})))].filter(d => d >= T.start).sort();
   const val = (k, d) => T.arms[k].acct?.history?.[d];
   const now = k => { const a = T.arms[k].acct; return a?.account?.equity ?? (days.length ? val(k, days[days.length - 1]) : T.capital); };
@@ -1720,10 +1722,10 @@ function renderTest(){
   }
   const rows = days.slice().reverse().map(d => `<tr><td>${shortDate(d)}</td>${cols.map(([k]) => { const v = val(k, d); return `<td class="num">${v == null ? "—" : `<span class="${cls(v - T.capital)}">${usd(v)}</span>`}</td>`; }).join("")}<td class="num">${spy0 && T.spy?.[d] ? sgn((T.spy[d] / spy0 - 1) * 100, "%") : "—"}</td></tr>`).join("");
   $("testTable").innerHTML = days.length ? `<table class="race-tbl"><thead><tr><th>Close</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}<th>S&amp;P 500</th></tr></thead><tbody>${rows}</tbody></table>` : "";
-  $("testAbout").textContent = `Each starts with a simulated $${T.capital.toLocaleString("en-US")} and trades exactly like the real-money account: sized by confidence, at most 35% in one stock and 100% in total, shorts only where Alpaca allows them, the Bitcoin rule, no new positions after a 3% daily drop, everything sold after a 10% fall. Trades use the price right after the calls, ${(T.slippage * 100).toFixed(2)}% worse each time; a day without calls keeps what it holds. The rules stay fixed for all ${T.sessions} trading days; nothing is tuned along the way. API costs are not included.${T.arms.switch ? " Trend switch and Trend mix: each day a mix of the whole watchlist bought in equal amounts and Opus's book, set by where the watchlist stands against its 30-day average. The switch is all watchlist above the average and all Opus below; the mix is 50/50 at the average, sliding to all of one side at 5% above or below. Added before the first day, fixed like the rest." : ""}`;
+  $("testAbout").textContent = `Each starts with a simulated $${T.capital.toLocaleString("en-US")} and trades exactly like the real-money account: sized by confidence, at most 35% in one stock and 100% in total, shorts only where Alpaca allows them, the Bitcoin rule, no new positions after a 3% daily drop, everything sold after a 10% fall. Trades use the price right after the calls, ${(T.slippage * 100).toFixed(2)}% worse each time; a day without calls keeps what it holds. The rules stay fixed for all ${T.sessions} trading days; nothing is tuned along the way, with one exception: Opus and Fable switched from versions 5.5 and 5.1 to 5.6 and 5.2 on Dec 23. API costs are not included.${T.arms.switch ? " Trend switch and Trend mix: each day a mix of the whole watchlist bought in equal amounts and Opus's book, set by where the watchlist stands against its 30-day average. The switch is all watchlist above the average and all Opus below; the mix is 50/50 at the average, sliding to all of one side at 5% above or below. Added before the first day, fixed like the rest." : ""}`;
 }
 // The full record: the backtested months (data/record.json, built by tracker/record.mjs) followed by the live race from
-// Nov 5, 2026, as one line for Opus 5.5, the free formula and the S&P 500, all sized by confidence with the race's limits.
+// Nov 5, 2026, as one line for Opus, the free formula and the S&P 500, all sized by confidence with the race's limits.
 function recordSeries(){
   const R0 = recData; if (!R0?.days?.length) return null;
   const days = R0.days.map(x => ({d: x.d, opus: x.opus, rule: x.rule, spy: x.spy, seg: x.seg}));
@@ -1752,12 +1754,12 @@ function renderRecord(){
   P.hidden = false;
   const first = S.days[0], lv = S.days[S.days.length - 1];
   $("recordWhen").textContent = `${shortDate(first.d)} to ${shortDate(lv.d)} · ${S.days.length - 1} trading days`;
-  const cols = [["opus", "Opus 5.5", "--up"], ["rule", "Free formula", "--blue"], ["spy", "S&P 500", "--muted"]];
+  const cols = [["opus", "Opus", "--up"], ["rule", "Free formula", "--blue"], ["spy", "S&P 500", "--muted"]];
   $("recordSum").innerHTML = cols.map(([k, label, color]) => { const chg = (lv[k] / S.start - 1) * 100;
     return `<div class="race-tile"><span class="label"><i class="key" style="background:var(${color})"></i>${label}</span><span class="num ${cls(chg)}">${usd(lv[k])}</span><span class="small"><span class="${cls(chg)}">${sgn(chg,"%")}</span> since ${shortDate(first.d)}</span></div>`; }).join("");
   const rows = S.segs.map(s => `<tr><td>${esc(s.label)}${s.kind === "backtest" ? ' <span class="small">(backtest)</span>' : ""}</td><td class="small">${shortDate(s.from)} – ${shortDate(s.to)}</td>${cols.map(([k]) => `<td class="num"><span class="${cls(s[k])}">${sgn(s[k], "%")}</span></td>`).join("")}</tr>`).join("");
   $("recordTable").innerHTML = `<table class="race-tbl"><thead><tr><th>Period</th><th>Dates</th>${cols.map(([, l]) => `<th>${l}</th>`).join("")}</tr></thead><tbody>${rows}</tbody></table>`;
-  $("recordAbout").textContent = `One continuous line through every month Void has been tested on: the backtests (the models replaying past days with only the data of each day, without web search) and then the live calls. Everyone is sized by confidence: calls at 45% or more, the most confident gets 35% of the money and the others less, never more than 100%, no shorts on stocks Alpaca won't lend, 0.05% per round trip. Backtests trade at each day's close; live calls at the afternoon call price. Fable is left out because the backtests didn't all include it. Months before July can't be tested fairly: the models already know what happened then. This is a simulation, not real trading; the Bitcoin rule and stops aren't applied.`;
+  $("recordAbout").textContent = `One continuous line through every month Void has been tested on: the backtests (the models replaying past days with only the data of each day, without web search) and then the live calls. Everyone is sized by confidence: calls at 45% or more, the most confident gets 35% of the money and the others less, never more than 100%, no shorts on stocks Alpaca won't lend, 0.05% per round trip. Backtests trade at each day's close; live calls at the afternoon call price. Fable is left out because the backtests didn't all include it. Months before July can't be tested fairly: the models already know what happened then. Opus is version 5.5 until Dec 22, 2026 and 5.6 from Dec 23. This is a simulation, not real trading; the Bitcoin rule and stops aren't applied.`;
   drawRecord(S, "recordChart");
 }
 function drawRecord(S, chartId){
